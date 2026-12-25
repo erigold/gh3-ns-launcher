@@ -3,25 +3,30 @@
 
 namespace ui {
 struct Input {
-    bool connected = true, up = false, down = false, accept = false, back = false, quit = false,
-         refresh = false, stats = false;
+    bool connected = true, up = false, down = false, left = false, right = false,
+         accept = false, back = false, quit = false, refresh = false, stats = false;
     int stick = 0;
+    int stickX = 0;
 };
-enum class Intent { none, refresh, launch, exit, stats };
+enum class Intent { none, refresh, launch, exit, stats, verify, cancel };
 struct Navigation {
     int selected = 0;
+    int statusAction = 0; // 0 = Verify/Cancel, 1 = Refresh, 2 = Back
     bool detail = false, connected = false;
-    Intent step(Input in, uint64_t ms) {
+    Intent step(Input in, uint64_t ms, bool verifying = false) {
         if (!in.connected) {
             connected = false;
             detail = false;
             direction = 0;
+            hDirection = 0;
             return Intent::none;
         }
         int threshold = direction ? 9500 : 16500;
         int dir = int(in.down || in.stick < -threshold) - int(in.up || in.stick > threshold);
-        bool neutral =
-            !dir && !in.up && !in.down && !in.accept && !in.quit && !in.back && !in.refresh && !in.stats;
+        int hThreshold = hDirection ? 9500 : 16500;
+        int hdir = int(in.right || in.stickX > hThreshold) - int(in.left || in.stickX < -hThreshold);
+        bool neutral = !dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
+                       !in.accept && !in.quit && !in.back && !in.refresh && !in.stats;
         if (!connected) {
             connected = neutral;
             previous = {};
@@ -43,12 +48,26 @@ struct Navigation {
             selected = (selected + dir + 8) % 8;
             repeat = ms + (direction == dir ? 130 : 370);
         }
+        if (detail && selected == 1 && hdir && (hDirection != hdir || ms >= hRepeat)) {
+            statusAction = (statusAction + hdir + 3) % 3;
+            hRepeat = ms + (hDirection == hdir ? 130 : 370);
+        }
         direction = dir;
-        if (!dir && !in.up && !in.down && in.accept && !prev.accept && !in.back) {
-            if (!detail)
+        hDirection = hdir;
+        if (!dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
+            in.accept && !prev.accept && !in.back) {
+            if (!detail) {
                 detail = true;
-            else if (selected == 0)
+                if (selected == 1) statusAction = 0;
+            } else if (selected == 0) {
                 return Intent::launch;
+            } else if (selected == 1) {
+                if (statusAction == 0)
+                    return verifying ? Intent::cancel : Intent::verify;
+                if (statusAction == 1)
+                    return Intent::refresh;
+                detail = false;
+            }
         }
         return Intent::none;
     }
@@ -56,6 +75,8 @@ struct Navigation {
   private:
     Input previous{};
     uint64_t repeat = 0;
+    uint64_t hRepeat = 0;
     int direction = 0;
+    int hDirection = 0;
 };
 } // namespace ui

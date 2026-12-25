@@ -1,16 +1,185 @@
 #include "view.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <zlib.h>
 
 namespace ui {
 using K = app::Key;
 using A = Art;
-constexpr int paper = 0xf6ecd7, ink = 0x211d19, red = 0x9d201d;
+constexpr int paper = 0xf6ecd7, ink = 0x211d19, red = 0x9d201d, green = 0x246b35, amber = 0x9c6211;
 constexpr K labels[] = {K::launch,  K::status, K::settings, K::songs,
                         K::updates, K::awards, K::backup,   K::about};
 constexpr K hints[] = {K::openGame, K::verify,   K::tune,    K::manage,
                        K::release,  K::progress, K::protect, K::credits};
+
+namespace {
+
+K stateKey(install::InstallState state) {
+    using S = install::InstallState;
+    switch (state) {
+    case S::Ready: return K::stateReady;
+    case S::NotFound: return K::stateNotFound;
+    case S::Incomplete: return K::stateIncomplete;
+    case S::Corrupted: return K::stateCorrupted;
+    case S::Unsupported: return K::stateUnsupported;
+    case S::UnknownBuild: return K::stateUnknownBuild;
+    case S::VerificationError: return K::stateVerifyError;
+    case S::Unverified: return K::stateUnverified;
+    }
+    return K::stateVerifyError;
+}
+
+int stateColor(install::InstallState state) {
+    using S = install::InstallState;
+    switch (state) {
+    case S::Ready: return green;
+    case S::Unverified:
+    case S::UnknownBuild: return amber;
+    default: return red;
+    }
+}
+
+A stateBadge(install::InstallState state) {
+    using S = install::InstallState;
+    switch (state) {
+    case S::Ready: return A::ready_green;
+    case S::Unverified:
+    case S::UnknownBuild: return A::update_yellow;
+    default: return A::error_red;
+    }
+}
+
+std::string formatVersion(const install::InstallationReport &r) {
+    if (r.versionSource == install::VersionSource::ManifestSha256 && !r.verifiedBuildId.empty()) {
+        return r.verifiedBuildId + " (" + app::text(K::valManifestOk) + ")";
+    }
+    if (r.versionSource == install::VersionSource::NacpHintOnly && !r.nroNacpVersion.empty()) {
+        return r.nroNacpVersion + " (" + app::text(K::valNacpHint) + ")";
+    }
+    if (r.state == install::InstallState::UnknownBuild) {
+        return app::text(K::stateUnknownBuild);
+    }
+    return app::text(K::valUnknown);
+}
+
+std::string formatPath(const install::InstallationReport &r) {
+    if (r.rootPath.empty()) return app::text(K::valUnavailable);
+    std::string out = r.rootPath;
+    if (!r.alternatives.empty()) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, " (+%zu %s)", r.alternatives.size(), app::text(K::valAlt));
+        out += buf;
+    }
+    return out;
+}
+
+std::string formatExec(const install::InstallationReport &r) {
+    if (r.hadPathError) return app::text(K::valPathError);
+    if (r.hadIoError && r.nroError == install::NroError::ReadError) return app::text(K::valReadError);
+    if (!r.nroExists) return app::text(K::valMissingNro);
+    if (!r.nroStructValid) return app::text(K::valNroCorrupt);
+    std::string sizeStr = install::Manager::formatBytes(r.nroSize);
+    if (r.nroHashed && r.nroHashKnown && r.nroSizeMatchesManifest) {
+        return std::string(app::text(K::valNroVerified)) + " - " + sizeStr;
+    }
+    if (r.nroHashed && !r.nroHashKnown) {
+        return std::string(app::text(K::valNroUnknown)) + " - " + sizeStr;
+    }
+    if (r.nroHashed && !r.nroSizeMatchesManifest) {
+        return std::string(app::text(K::valNroCorrupt)) + " - " + sizeStr;
+    }
+    return std::string(app::text(K::valStructOk)) + " - " + sizeStr;
+}
+
+std::string formatGameData(const install::InstallationReport &r) {
+    if (r.hadPathError || r.pathEscapeDetected) return app::text(K::valPathError);
+    if (r.hadIoError && r.xexError == install::XexError::ReadError) return app::text(K::valReadError);
+    if (!r.configExists && r.xexExists && r.gameDataDirExists) {
+        return app::text(K::valMissingCfg);
+    }
+    if (!r.xexExists || !r.gameDataDirExists) return app::text(K::valDataIncomp);
+    if (!r.xexStructValid) return app::text(K::valXexCorrupt);
+    if (r.xexKnownUnsupported || !r.xexSupported) return app::text(K::valXexUnsup);
+    if (r.xexHashed && !r.xexHashMatchesSupported) return app::text(K::valXexCorrupt);
+    if (r.dataCoreFilesSizeMismatch > 0) return app::text(K::valDataCorrupt);
+    if (r.dataCoreFilesMissing > 0 || r.dataDirsPresent < r.dataDirsChecked) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%s (%u/%u %s)", app::text(K::valDataIncomp),
+                      r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs));
+        return buf;
+    }
+    char buf[128];
+    if (r.xexHashed && r.xexHashMatchesSupported) {
+        std::snprintf(buf, sizeof buf, "%s (%u/%u %s, %u/%u %s)", app::text(K::valMulti5Ok),
+                      r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs),
+                      r.dataCoreFilesMatched, r.dataCoreFilesChecked, app::text(K::valCore));
+    } else {
+        std::snprintf(buf, sizeof buf, "%s (%u/%u %s)", app::text(K::valMulti5Unver),
+                      r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs));
+    }
+    return buf;
+}
+
+std::string formatCustomSongs(const install::InstallationReport &r) {
+    char buf[96];
+    const char *unit = r.customSongPackages == 1 ? app::text(K::valPackage) : app::text(K::valPackages);
+    if (r.mergedCatalogExists) {
+        std::snprintf(buf, sizeof buf, "%u %s (%s)", r.customSongPackages, unit,
+                      app::text(K::valMerged));
+    } else {
+        std::snprintf(buf, sizeof buf, "%u %s", r.customSongPackages, unit);
+    }
+    return buf;
+}
+
+std::string formatSaves(const install::InstallationReport &r) {
+    if (!r.savesFound) return app::text(K::valNotFound);
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%s (%u %s, %u %s)", app::text(K::valFound),
+                  r.saveFileCount, r.saveFileCount == 1 ? app::text(K::valFile) : app::text(K::valFiles),
+                  r.saveProfileCount,
+                  r.saveProfileCount == 1 ? app::text(K::valProfile) : app::text(K::valProfiles));
+    return buf;
+}
+
+std::string formatAchievements(const install::InstallationReport &r) {
+    if (!r.achievementsFileExists) return app::text(K::valNotFound);
+    return std::string(app::text(K::valFound)) + " (415607F7.toml, " +
+           install::Manager::formatBytes(r.achievementsSize) + ")";
+}
+
+std::string formatSpace(const install::InstallationReport &r) {
+    if (!r.freeSpaceKnown) return app::text(K::valUnavailable);
+    return install::Manager::formatBytes(r.freeSpaceBytes) + " " + app::text(K::valFree);
+}
+
+std::string formatVerification(const StatusViewData &data) {
+    if (data.verifying) {
+        const auto &p = data.progress;
+        const char *phaseText = app::text(K::valVerifying);
+        switch (p.phase) {
+        case install::VerificationPhase::Discovering: phaseText = app::text(K::valDiscovering); break;
+        case install::VerificationPhase::HashingNro: phaseText = app::text(K::valHashNro); break;
+        case install::VerificationPhase::HashingXex: phaseText = app::text(K::valHashXex); break;
+        case install::VerificationPhase::CheckingData: phaseText = app::text(K::valCheckData); break;
+        default: break;
+        }
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%u%% - %s", p.percent(), phaseText);
+        return buf;
+    }
+    const auto &r = data.report;
+    if (r.wasCancelled) return app::text(K::valCancelled);
+    if (r.hadPathError || r.pathEscapeDetected) return app::text(K::valPathError);
+    if (r.hadIoError) return app::text(K::valReadError);
+    if (r.verificationScope == install::VerificationScope::CorePartial) {
+        return app::text(K::valCorePartial);
+    }
+    return app::text(K::valUnverified);
+}
+
+} // namespace
 
 bool View::open() {
     if (SDL_Init(SDL_INIT_VIDEO))
@@ -77,7 +246,13 @@ void View::put(A id, int x, int y, int w, int h, double angle, int color) {
     SDL_RenderCopyEx(renderer, s.image, nullptr, &rect, angle, nullptr, SDL_FLIP_NONE);
 }
 void View::label(K key, int x, int y, int maxWidth, int color, int height) {
-    auto id = static_cast<A>(unsigned(key));
+    unsigned idx = unsigned(key);
+    if (idx >= app::kSpriteKeyCount) {
+        float scale = height ? float(height) / float(kFontLineHeight) : 0.9f;
+        drawText(app::text(key), x, y - int(kFontLineHeight * scale) / 2, maxWidth, color, scale);
+        return;
+    }
+    auto id = static_cast<A>(idx);
     auto s = sprites[unsigned(id)];
     int h = height ? height : s.h;
     int w = s.w * h / s.h;
@@ -87,7 +262,148 @@ void View::label(K key, int x, int y, int maxWidth, int color, int height) {
     }
     put(id, x, y - h / 2, w, h, 0, color);
 }
-void View::draw(const Navigation &nav, K status, bool checking) {
+
+int View::measureText(std::string_view text, float scale) const {
+    float width = 0.0f;
+    for (unsigned char c : text) {
+        unsigned char ch = (c >= 32 && c <= 126) ? c : '?';
+        width += kFontGlyphs[ch - 32].advance * scale;
+    }
+    return int(width + 0.5f);
+}
+
+void View::drawText(std::string_view text, int x, int y, int maxWidth, int color, float scale) {
+    auto atlas = sprites[unsigned(A::font_noto)];
+    if (!atlas.image || text.empty() || maxWidth <= 0)
+        return;
+
+    int rawW = measureText(text, scale);
+    std::string rendered(text);
+    if (rawW > maxWidth) {
+        float fit = scale * (float(maxWidth) / float(rawW));
+        if (fit >= scale * 0.78f) {
+            scale = fit;
+        } else {
+            scale *= 0.78f;
+            int ellW = measureText("...", scale);
+            while (rendered.size() > 3 && measureText(rendered, scale) + ellW > maxWidth) {
+                rendered.pop_back();
+            }
+            if (rendered.size() > 3) rendered += "...";
+        }
+    }
+
+    SDL_SetTextureColorMod(atlas.image, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+    float penX = float(x);
+    for (unsigned char c : rendered) {
+        unsigned char ch = (c >= 32 && c <= 126) ? c : '?';
+        const auto &g = kFontGlyphs[ch - 32];
+        if (g.w > 0 && g.h > 0) {
+            SDL_Rect src{g.x, g.y, g.w, g.h};
+            SDL_Rect dst{int(penX + g.xoff * scale + 0.5f), int(y + g.yoff * scale + 0.5f),
+                         std::max(1, int(g.w * scale + 0.5f)),
+                         std::max(1, int(g.h * scale + 0.5f))};
+            SDL_RenderCopy(renderer, atlas.image, &src, &dst);
+        }
+        penX += g.advance * scale;
+    }
+}
+
+void View::drawInstallStatusModal(const Navigation &nav, K /*status*/, const StatusViewData &data) {
+    const auto &r = data.report;
+    put(A::panel, 118, 34, 1044, 594, -0.5);
+    put(A::tape, 96, 12);
+    put(A::tape, 1072, 534);
+
+    // Header + status badge
+    label(K::status, 236, 126, 390, ink, 38);
+    auto badge = data.verifying ? A::update_yellow : stateBadge(r.state);
+    put(badge, 668, 112, 28, 28);
+    drawText(data.verifying ? app::text(K::valVerifying) : app::text(stateKey(r.state)), 704, 113,
+             288, data.verifying ? amber : stateColor(r.state), 1.0f);
+    put(A::rule, 236, 152, 756, 7);
+
+    // 10 real data rows
+    struct Row {
+        K key;
+        std::string value;
+        int color;
+    };
+    Row rows[10] = {
+        {K::fieldStatus, app::text(stateKey(r.state)), stateColor(r.state)},
+        {K::fieldVersion, formatVersion(r), ink},
+        {K::fieldPath, formatPath(r), ink},
+        {K::fieldExec, formatExec(r), r.nroStructValid ? ink : red},
+        {K::fieldData, formatGameData(r),
+         (r.xexSupported && r.gameDataDirExists && r.dataCoreFilesSizeMismatch == 0 &&
+          r.dataCoreFilesMissing == 0 && r.dataDirsPresent == r.dataDirsChecked)
+             ? ink
+             : red},
+        {K::fieldSongs, formatCustomSongs(r), ink},
+        {K::fieldSaves, formatSaves(r), ink},
+        {K::fieldAwards, formatAchievements(r), ink},
+        {K::fieldSpace, formatSpace(r), ink},
+        {K::fieldVerify, formatVerification(data),
+         data.verifying ? amber : (r.hadIoError || r.hadPathError ? red : ink)},
+    };
+
+    int rowY = 166;
+    for (int i = 0; i < 10; ++i) {
+        if ((i & 1) == 0) {
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 18);
+            SDL_Rect stripe{234, rowY - 1, 760, 26};
+            SDL_RenderFillRect(renderer, &stripe);
+        }
+        drawText(app::text(rows[i].key), 242, rowY, 200, red, 0.86f);
+        drawText(rows[i].value, 452, rowY, 536, rows[i].color, 0.86f);
+        rowY += 27;
+    }
+
+    // Progress bar or divider
+    if (data.verifying) {
+        unsigned pct = data.progress.percent();
+        SDL_Rect track{236, 444, 756, 20};
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 45);
+        SDL_RenderFillRect(renderer, &track);
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 180);
+        SDL_RenderDrawRect(renderer, &track);
+        int fillW = int((752u * pct) / 100u);
+        if (fillW > 0) {
+            SDL_Rect fill{238, 446, fillW, 16};
+            SDL_SetRenderDrawColor(renderer, 157, 32, 29, 240);
+            SDL_RenderFillRect(renderer, &fill);
+        }
+    } else {
+        put(A::rule, 236, 456, 756, 5);
+    }
+
+    // Action buttons: Verify/Cancel, Refresh, Back
+    const char *btnLabels[3] = {
+        app::text(data.verifying ? K::actCancel : K::actVerify),
+        app::text(K::actRefresh),
+        app::text(K::back),
+    };
+    const int btnX[3] = {236, 572, 792};
+    const int btnW[3] = {316, 200, 200};
+    for (int i = 0; i < 3; ++i) {
+        bool active = (nav.statusAction == i);
+        if (active) {
+            put(A::selected, btnX[i], 480, btnW[i], 48, -0.5);
+            put(A::pick, btnX[i] - 18, 488, 30, 30, 8);
+        } else {
+            SDL_Rect box{btnX[i], 484, btnW[i], 40};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
+            SDL_RenderDrawRect(renderer, &box);
+        }
+        int tw = measureText(btnLabels[i], 0.92f);
+        int tx = btnX[i] + std::max(14, (btnW[i] - tw) / 2);
+        drawText(btnLabels[i], tx, 492, btnW[i] - 24, active ? paper : ink, 0.92f);
+    }
+}
+
+void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData) {
     SDL_SetRenderDrawColor(renderer, 22, 21, 20, 255);
     SDL_RenderClear(renderer);
     put(A::bg, 0, 0);
@@ -108,15 +424,63 @@ void View::draw(const Navigation &nav, K status, bool checking) {
     put(A::tape, 653, 49);
     put(A::tape, 1139, 49, 108, 108, 90);
     put(A::tape, 1148, 531, 89, 89);
+
+    bool hasReport = statusData && statusData->hasReport;
+    bool verifying = statusData && statusData->verifying;
     bool valid = status == K::ready;
+    bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
+                      status != K::notApp && status != K::noNext;
+    bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
     bool soon = nav.selected >= 2 && nav.selected <= 6;
-    auto badge = soon ? A::update_yellow : valid ? A::ready_green : A::error_red;
+
+    A badge = soon         ? A::update_yellow
+              : verifying  ? A::update_yellow
+              : valid      ? A::ready_green
+              : (unverified || unknownBuild) ? A::update_yellow
+                           : A::error_red;
     put(badge, 726, 351, 29, 29);
-    label(soon ? K::pending : valid ? K::verified : K::checkFailed, 769, 363, 412, ink);
+    if (soon) {
+        label(K::pending, 769, 363, 412, ink);
+    } else if (verifying) {
+        drawText(formatVerification(*statusData), 769, 352, 412, amber, 0.95f);
+    } else if (valid) {
+        label(K::verified, 769, 363, 412, ink);
+    } else if (unverified) {
+        drawText(app::text(K::valFastCheck), 769, 350, 412, amber, 1.05f);
+    } else if (unknownBuild) {
+        drawText(app::text(K::stateUnknownBuild), 769, 350, 412, amber, 1.05f);
+    } else {
+        label(K::checkFailed, 769, 363, 412, ink);
+    }
     put(A::rule, 726, 400, 435, 7);
     label(labels[nav.selected], 726, 444, 433, red);
     label(hints[nav.selected], 726, 488, 438, ink);
-    label(valid ? K::detected : status, 726, 548, 438, ink);
+    if (verifying) {
+        unsigned pct = statusData->progress.percent();
+        SDL_Rect track{726, 536, 435, 16};
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 45);
+        SDL_RenderFillRect(renderer, &track);
+        int fw = int((435u * pct) / 100u);
+        if (fw > 0) {
+            SDL_Rect fill{726, 536, fw, 16};
+            SDL_SetRenderDrawColor(renderer, 157, 32, 29, 235);
+            SDL_RenderFillRect(renderer, &fill);
+        }
+    } else if (valid) {
+        if (hasReport && !statusData->report.verifiedBuildId.empty()) {
+            drawText("GH3-NS  " + statusData->report.verifiedBuildId, 726, 536, 438, ink, 0.95f);
+        } else {
+            label(K::detected, 726, 548, 438, ink);
+        }
+    } else if (unverified) {
+        drawText(app::text(K::valVerifyFirst), 726, 536, 438, ink, 0.88f);
+    } else if (hasReport && status != K::notApp && status != K::noNext && status != K::failed) {
+        drawText(app::text(stateKey(statusData->report.state)), 726, 536, 438,
+                 stateColor(statusData->report.state), 0.95f);
+    } else {
+        label(status, 726, 548, 438, ink);
+    }
+
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     auto shade = [&](SDL_Rect r, int alpha) {
         SDL_SetRenderDrawColor(renderer, 10, 9, 8, alpha);
@@ -129,21 +493,29 @@ void View::draw(const Navigation &nav, K status, bool checking) {
         put(button, x, 669);
         label(key, x + 43, 685, width, paper);
     };
-    if (!nav.detail || (nav.selected == 0 && valid))
-        hint(A::button_a, nav.detail && nav.selected == 0 && valid ? K::confirm : K::select, 401, 131);
+    bool canLaunch = (valid || unverified);
+    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1)
+        hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
+             401, 131);
     hint(A::button_b, K::back, 589, 100);
     hint(A::button_x, K::refresh, 739, 125);
     hint(A::button_y, K::metrics, 909, 128);
     hint(A::button_plus, K::quit, 1110, 94);
-    if (nav.detail || !nav.connected || checking) {
-        shade({0, 0, 1280, 650}, 178);
+
+    bool preLaunch = statusData && statusData->preLaunchVerifying;
+    if (nav.detail || !nav.connected || checking || preLaunch) {
+        shade({0, 0, 1280, 650}, 182);
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 1 && hasReport) {
+            drawInstallStatusModal(nav, status, *statusData);
+            return;
+        }
         put(A::panel, 284, 83, 712, 488, -1);
         put(A::tape, 265, 57);
         put(A::tape, 902, 492);
-        K heading = checking            ? K::waiting
-                    : !nav.connected    ? K::reconnect
-                    : nav.selected == 0 ? (valid ? K::confirmTitle : K::noLaunch)
-                                        : labels[nav.selected];
+        K heading = (checking || preLaunch) ? K::waiting
+                    : !nav.connected        ? K::reconnect
+                    : nav.selected == 0     ? (canLaunch ? K::confirmTitle : K::noLaunch)
+                                            : labels[nav.selected];
         label(heading, 366, 182, 554, ink, 45);
         put(A::rule, 366, 220, 539, 9);
         int y = 268;
@@ -151,9 +523,25 @@ void View::draw(const Navigation &nav, K status, bool checking) {
             label(key, 366, y, 548, color);
             y += 41;
         };
-        if (checking || !nav.connected)
+        if (preLaunch && statusData) {
+            drawText(app::text(K::valPreLaunch), 366, 252, 548, ink, 0.95f);
+            drawText(formatVerification(*statusData), 366, 294, 548, red, 0.95f);
+            unsigned pct = statusData->progress.percent();
+            SDL_Rect track{366, 344, 539, 22};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 45);
+            SDL_RenderFillRect(renderer, &track);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 180);
+            SDL_RenderDrawRect(renderer, &track);
+            int fw = int((535u * pct) / 100u);
+            if (fw > 0) {
+                SDL_Rect fill{368, 346, fw, 18};
+                SDL_SetRenderDrawColor(renderer, 157, 32, 29, 240);
+                SDL_RenderFillRect(renderer, &fill);
+            }
+            drawText(app::text(K::valCancelHint), 366, 396, 548, ink, 0.9f);
+        } else if (checking || !nav.connected) {
             put(A::frets, 534, 305);
-        else if (nav.selected == 7) {
+        } else if (nav.selected == 7) {
             line(K::launcher, red);
             line(K::creator);
             line(K::original);
@@ -167,8 +555,17 @@ void View::draw(const Navigation &nav, K status, bool checking) {
             line(K::prototype);
             line(K::unchanged);
             put(A::frets, 365, 453);
-        } else if (!valid) {
-            line(status, red);
+        } else if (!canLaunch) {
+            if (hasReport && status != K::notApp && status != K::noNext && status != K::failed) {
+                drawText(app::text(stateKey(statusData->report.state)), 366, y, 548, red, 1.05f);
+                y += 41;
+                drawText(formatExec(statusData->report), 366, y, 548, ink, 0.9f);
+                y += 38;
+                drawText(formatGameData(statusData->report), 366, y, 548, ink, 0.9f);
+                y += 41;
+            } else {
+                line(status, red);
+            }
             line(K::unchanged);
         } else if (nav.selected == 1) {
             line(K::detected, red);
@@ -177,8 +574,14 @@ void View::draw(const Navigation &nav, K status, bool checking) {
             line(K::directory);
             line(K::verified, red);
         } else {
-            line(K::detected, red);
-            line(K::confirmHint);
+            if (hasReport && !statusData->report.verifiedBuildId.empty()) {
+                drawText("GH3-NS  " + statusData->report.verifiedBuildId, 366, y - 10, 548, red,
+                         1.0f);
+                y += 41;
+            } else {
+                line(K::detected, red);
+            }
+            line(unverified ? K::valVerifyFirst : K::confirmHint);
             put(A::button_a, 365, 385, 42, 42, 0, ink);
             label(K::confirm, 424, 406, 204, ink);
             put(A::button_b, 644, 385, 42, 42, 0, ink);

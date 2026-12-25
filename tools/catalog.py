@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-KEYS = """title start mode next target yes no ready missing invalid data blocked unavailable
+SPRITE_KEYS = """title start mode next target yes no ready missing invalid data blocked unavailable
 failed queued controls checking exit trace events brand subtitle version launch
 status settings songs updates awards backup about openGame verify tune manage release
 progress protect credits pending prototype unchanged select back quit move refresh
@@ -11,6 +11,21 @@ confirm confirmTitle confirmHint reconnect verified checkFailed detected support
 directory hash launcher creator original gameCredit libraries fonts project noNext
 notApp missingFile badNro badData noLaunch waiting noDevice details metrics ok system
 frames times startup memory response cpu clocks cleanup videoError finish statsTitle""".split()
+
+EXTRA_KEYS = """stateReady stateNotFound stateIncomplete stateCorrupted stateUnsupported
+stateUnknownBuild stateVerifyError stateUnverified fieldStatus fieldVersion fieldPath
+fieldExec fieldData fieldSongs fieldSaves fieldAwards fieldSpace fieldVerify actVerify
+actCancel actRefresh valNotFound valFound valUnavailable valUnknown valUnverified
+valCancelled valVerifying valHashNro valHashXex valCheckData valDiscovering
+valCorePartial valStructOk valNroVerified valNroUnknown valNroCorrupt valMissingNro
+valReadError valPathError valMulti5Ok valMulti5Unver valXexUnsup valXexCorrupt
+valDataIncomp valDataCorrupt valMissingCfg valMerged valPackages valPackage valFiles
+valFile valProfiles valProfile valAlt valNacpHint valManifestOk valFastCheck
+valVerifyFirst valPreLaunch valCancelHint valFree valDirs valCore
+statDiscovery statVerifyFps""".split()
+
+KEYS = SPRITE_KEYS + EXTRA_KEYS
+
 
 def unique(pairs):
     result = {}
@@ -34,6 +49,7 @@ def compile_catalog(raw):
         literals.append(json.dumps(value, ensure_ascii=False))
     return ("#pragma once\n#include <array>\nnamespace app {\n"
             "enum class Key {" + ",".join(KEYS) + "};\n"
+            "inline constexpr unsigned kSpriteKeyCount = " + str(len(SPRITE_KEYS)) + ";\n"
             "using Catalog = std::array<const char*, " + str(len(KEYS)) + ">;\n"
             "inline constexpr Catalog english{{" + ",\n".join(literals) + "}};\n"
             "inline const char* text(Key key, const Catalog& locale = english) {\n"

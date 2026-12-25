@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+find_package(Threads REQUIRED)
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 option(SANITIZE "Enable host ASan and UBSan" OFF)
 if(SANITIZE)
@@ -15,7 +16,7 @@ add_custom_command(OUTPUT ${catalog}
   COMMAND Python3::Interpreter tools/catalog.py resources/i18n/en.json ${catalog}
   DEPENDS tools/catalog.py resources/i18n/en.json
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} VERBATIM)
-add_library(core src/app/core.cpp ${catalog})
+add_library(core src/app/core.cpp src/install/manager.cpp ${catalog})
 target_include_directories(core PUBLIC src ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(diagnostic src/platform/host/main.cpp)
 target_link_libraries(diagnostic PRIVATE core)
@@ -29,6 +30,9 @@ set_tests_properties(resources_and_binary PROPERTIES WORKING_DIRECTORY ${CMAKE_C
 add_executable(navigation_tests tests/navigation.cpp)
 target_link_libraries(navigation_tests PRIVATE core)
 add_test(NAME navigation COMMAND navigation_tests)
+add_executable(install_tests tests/install.cpp)
+target_link_libraries(install_tests PRIVATE core Threads::Threads)
+add_test(NAME installation_manager COMMAND install_tests)
 
 option(PREVIEW "Render the Switch menu with the host SDL software renderer" OFF)
 if(PREVIEW)

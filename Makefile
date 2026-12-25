@@ -14,6 +14,7 @@ FLAGS := $(EXTRA) -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti
 LIBS := -L$(NX)/lib -lnx
 ENTRY ?= src/platform/switch/main.cpp
 APP := $(OUT)/gh3-ns-launcher
+INSTALL_HDRS := src/install/sha256.hpp src/install/paths.hpp src/install/manifest.hpp src/install/filesystem.hpp src/install/manager.hpp src/install/worker.hpp
 .PHONY: all audit
 all: $(APP).nro
 	python3 tools/check.py $<
@@ -24,11 +25,11 @@ $(OUT)/catalog.hpp: resources/i18n/en.json tools/catalog.py | $(OUT)
 	python3 tools/catalog.py $< $@
 $(OUT)/art.hpp: tools/pack.py tools/art.py $(OUT)/catalog.hpp $(wildcard resources/fonts/*.ttf) $(wildcard $(ASSETS)/0[1-8]*/*.png) | $(OUT)
 	$(PYTHON) -B tools/pack.py "$(ASSETS)" $(OUT)
-$(APP).elf: src/ui/view.cpp src/ui/pack.S src/ui/view.hpp src/ui/navigation.hpp $(OUT)/art.hpp src/app/core.cpp $(ENTRY) src/app/core.hpp $(OUT)/catalog.hpp Makefile
+$(APP).elf: src/ui/view.cpp src/ui/pack.S src/ui/view.hpp src/ui/navigation.hpp $(OUT)/art.hpp src/app/core.cpp src/install/manager.cpp $(INSTALL_HDRS) $(ENTRY) src/app/core.hpp $(OUT)/catalog.hpp Makefile
 	$(CXX) $(FLAGS) -isystem $(PORT)/include/SDL2 -isystem $(PORT)/include $(filter %.cpp %.S,$^) \
 	 -L$(PORT)/lib -lSDL2 -lEGL -lglapi -ldrm_nouveau -lz $(LIBS) -o $@
 $(APP).nacp: Makefile | $(OUT)
-	$(TOOLS)/nacptool --create 'GH3-NS Launcher' 'erigold' '0.2.0' $@
+	$(TOOLS)/nacptool --create 'GH3-NS Launcher' 'erigold' '0.3.0' $@
 $(APP).nro: $(APP).elf $(APP).nacp
 	$(TOOLS)/elf2nro $< $@ --nacp=$(APP).nacp
 

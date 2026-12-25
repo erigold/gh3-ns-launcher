@@ -1,72 +1,80 @@
+#include "app/core.hpp"
+#include "install/manager.hpp"
+#include "install/worker.hpp"
 #include "ui/view.hpp"
 #include <algorithm>
-#include <malloc.h>
-extern "C" const unsigned char ui_start[], ui_end[];
-#include <switch.h>
-#include "app/core.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <sys/stat.h>
+#include <malloc.h>
+#include <switch.h>
 #ifdef MEASURE
 #include <netinet/in.h>
 #endif
 
+extern "C" const unsigned char ui_start[], ui_end[];
+
 namespace {
 using namespace app;
-bool matches(FILE *file, size_t expected, const char *sha) {
-    static unsigned char buf[65536];
-    Sha256Context ctx;
-    sha256ContextCreate(&ctx);
-    size_t total = 0;
-    while (auto n = fread(buf, 1, sizeof buf, file)) {
-        if (n > expected - total)
-            return false;
-        sha256ContextUpdate(&ctx, buf, n);
-        total += n;
+
+Key mapStateToCoreKey(const install::InstallationReport &r) {
+    using S = install::InstallState;
+    switch (r.state) {
+    case S::Ready:
+        if (r.verificationScope == install::VerificationScope::CorePartial &&
+            r.nroHashed && r.xexHashed && r.nroHashKnown && r.xexHashMatchesSupported &&
+            !r.wasCancelled && install::isSafeExecutablePath(r.executablePath)) {
+            return Key::ready;
+        }
+        return Key::invalid;
+    case S::NotFound:
+        return Key::missing;
+    case S::Incomplete:
+        return !r.nroExists ? Key::missing : Key::data;
+    case S::Unsupported:
+        return Key::data;
+    case S::Corrupted:
+        return !r.nroStructValid ? Key::invalid : Key::data;
+    case S::UnknownBuild:
+        return Key::invalid;
+    case S::VerificationError:
+        return Key::invalid;
+    case S::Unverified:
+        return Key::checking;
     }
-    if (ferror(file) || total != expected)
-        return false;
-    unsigned char raw[32];
-    sha256ContextGetHash(&ctx, raw);
-    char hex[65];
-    for (int i = 0; i < 32; ++i)
-        snprintf(hex + i * 2, 3, "%02x", raw[i]);
-    return strcmp(hex, sha) == 0;
+    return Key::invalid;
 }
 
 struct Switch final : Services {
     ui::View view;
+    install::PosixReadOnlyFs fs;
+    install::Manager manager{fs};
+    install::VerificationWorker worker;
+    ui::StatusViewData statusData{};
+
     bool close() {
+        worker.stopAndJoin();
         view.close();
         for (auto &s : view.sprites)
             if (s.image)
                 return false;
         return !view.window && !view.renderer && !SDL_WasInit(0);
     }
+
     bool application() const override { return appletGetAppletType() == AppletType_Application; }
     bool nextLoad() const override { return envHasNextLoad(); }
+
     Key inspect() override {
-        auto *file = fopen(target, "rb");
-        if (!file)
-            return errno == ENOENT ? Key::missing : Key::invalid;
-        bool valid =
-            matches(file, 65734710, "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7");
-        fclose(file);
-        if (!valid)
-            return Key::invalid;
-        struct stat st{};
-        if (stat("sdmc:/switch/gh3-nx/game/DATA", &st) || !S_ISDIR(st.st_mode))
-            return Key::data;
-        file = fopen("sdmc:/switch/gh3-nx/game/default.xex", "rb");
-        if (!file)
-            return Key::data;
-        valid =
-            matches(file, 10858496, "dd2ca1ab1452c69d06484653fac43d5b3efe5c4bfa87655bf8dddfa6429b873e");
-        fclose(file);
-        return valid ? Key::ready : Key::data;
+        if (!statusData.hasReport) {
+            statusData.report = manager.discover();
+            statusData.hasReport = true;
+        }
+        return mapStateToCoreKey(statusData.report);
     }
+
     uint32_t queue(const char *path, const char *argv) override {
+        if (!install::isSafeExecutablePath(path) || std::strcmp(path, target) != 0)
+            return 1;
         if (!close())
             return 1;
 #ifdef MEASURE
@@ -81,7 +89,7 @@ struct Switch final : Services {
             "%s --gh3_audio_probe_host=%u.%u.%u.%u --gh3_audio_probe_port=28775"
             " --gh3_thermal_probe_port=28776 --gh3_switch_gpu_boost=false --switch_gpu_mhz=0"
             " --input_guitar_alt=false --input_xbox_layout=false"
-            " --gh3_swap_capture_path=sdmc:/switch/p2-%llu.bin --log_file=sdmc:/switch/p2-%llu.log",
+            " --gh3_swap_capture_path=sdmc:/switch/p3-%llu.bin --log_file=sdmc:/switch/p3-%llu.log",
             argv, ip[0], ip[1], ip[2], ip[3], id, id);
         if (n < 0 || n >= int(sizeof args))
             return 1;
@@ -109,22 +117,34 @@ double rate(PcvModuleId id) {
     }
     return hz / 1e6;
 }
+
 struct Metrics {
     std::array<u64, 3600> times{};
-    unsigned frames = 0, moves = 0;
-    u64 last = 0, total = 0, response = 0, init = 0, load = 0, ready = 0, idleStart = 0, ticks = 0;
+    std::array<u64, 1800> verifyTimes{};
+    unsigned frames = 0, verifyFrames = 0, moves = 0;
+    u64 last = 0, total = 0, verifyTotal = 0, response = 0;
+    u64 init = 0, load = 0, ready = 0, idleStart = 0, ticks = 0;
+    u64 discoveryUs = 0, verifyUs = 0, cancelUs = 0;
     double cpu = -1;
-    void frame(u64 end, bool idle, u64 moved) {
+
+    void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
         if (moved) {
             response += end - moved;
             ++moves;
         }
-        if (last && frames < times.size()) {
-            times[frames++] = end - last;
-            total += end - last;
+        if (last) {
+            u64 dt = end - last;
+            if (frames < times.size()) {
+                times[frames++] = dt;
+                total += dt;
+            }
+            if (duringVerify && verifyFrames < verifyTimes.size()) {
+                verifyTimes[verifyFrames++] = dt;
+                verifyTotal += dt;
+            }
         }
         last = end;
-        if (!idle)
+        if (!idle || duringVerify)
             idleStart = 0;
         else if (cpu < 0) {
             if (!idleStart) {
@@ -138,6 +158,7 @@ struct Metrics {
             }
         }
     }
+
     void display(PadState &pad, Switch &platform, bool error) {
         u64 mem = 0;
         svcGetInfo(&mem, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
@@ -159,9 +180,20 @@ struct Metrics {
             printf("  %s   %.3f / %.3f / %.3f\n", text(Key::times), total / 1e3 / frames,
                    times[(frames * 95 - 1) / 100] / 1e3, times[(frames * 99 - 1) / 100] / 1e3);
         }
-        printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3, ready / 1e3);
+        if (verifyFrames && verifyTotal) {
+            std::sort(verifyTimes.begin(), verifyTimes.begin() + verifyFrames);
+            printf("  %s   %.3f / %.3f / %.3f\n", text(Key::statVerifyFps),
+                   verifyFrames * 1e6 / verifyTotal,
+                   verifyTimes[(verifyFrames * 95 - 1) / 100] / 1e3,
+                   verifyTimes[(verifyFrames * 99 - 1) / 100] / 1e3);
+        }
+        printf("  %s   %.1f / %.1f / %.1f\n", text(Key::statDiscovery),
+               discoveryUs / 1e3, verifyUs / 1e3, cancelUs / 1e3);
+        printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
+               ready / 1e3);
         printf("  %s   %.2f / %.2f\n", text(Key::memory), heap / 1048576., mem / 1048576.);
-        printf("  %s   %u / %.3f\n", text(Key::response), moves, moves ? response / 1e3 / moves : 0.);
+        printf("  %s   %u / %.3f\n", text(Key::response), moves,
+               moves ? response / 1e3 / moves : 0.);
         printf("  %s   %.2f\n", text(Key::cpu), cpu);
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::clocks), cpuMHz, gpuMHz, ramMHz);
         printf("  %s   %s\n\n  %s\n", text(Key::cleanup), text(clean ? Key::yes : Key::no),
@@ -176,10 +208,13 @@ struct Metrics {
         consoleExit(nullptr);
     }
 };
+
 Key statusOf(const Core &core) {
     switch (core.event(core.count() - 1)) {
     case Key::ready:
         return Key::ready;
+    case Key::checking:
+        return Key::checking;
     case Key::blocked:
         return Key::notApp;
     case Key::unavailable:
@@ -195,6 +230,7 @@ Key statusOf(const Core &core) {
     }
 }
 } // namespace
+
 int main() {
     const auto start = now();
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -215,60 +251,164 @@ int main() {
         return 1;
     }
     metrics.load = now() - start - metrics.init;
+
     auto present = [&](bool checking) {
-        v.draw(nav, statusOf(core), checking);
+        v.draw(nav, statusOf(core), checking, &platform.statusData);
         SDL_RenderPresent(v.renderer);
     };
+
+    // Fast startup discovery (non-hashing) so UI reaches 60 FPS immediately.
     present(true);
+    {
+        u64 t0 = now();
+        platform.statusData.report = platform.manager.discover();
+        platform.statusData.hasReport = true;
+        metrics.discoveryUs = now() - t0;
+    }
     core.handle(Action::refresh);
+
+    u64 verifyStartUs = 0;
+    u64 cancelStartUs = 0;
+    bool preLaunchPending = false;
+
+    auto startVerification = [&](bool forLaunch) {
+        if (platform.worker.running()) {
+            if (forLaunch) preLaunchPending = true;
+            return;
+        }
+        verifyStartUs = now();
+        cancelStartUs = 0;
+        if (platform.worker.start(platform.manager)) {
+            platform.statusData.verifying = true;
+            platform.statusData.preLaunchVerifying = forLaunch;
+            preLaunchPending = forLaunch;
+            platform.statusData.progress = platform.worker.progress();
+        }
+    };
+
+    auto cancelVerification = [&]() {
+        if (platform.worker.running() && !cancelStartUs) {
+            cancelStartUs = now();
+            platform.worker.requestCancel();
+        }
+        preLaunchPending = false;
+        platform.statusData.preLaunchVerifying = false;
+    };
+
     while (appletMainLoop()) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
             if (event.type == SDL_QUIT)
-                return 0;
+                return platform.close() ? 0 : 1;
+
+        // Poll background verification worker (non-blocking)
+        if (platform.statusData.verifying) {
+            platform.statusData.progress = platform.worker.progress();
+            if (platform.worker.hasFinished()) {
+                install::InstallationReport result;
+                if (platform.worker.takeResult(result)) {
+                    u64 doneUs = now();
+                    if (result.wasCancelled) {
+                        if (cancelStartUs) metrics.cancelUs = doneUs - cancelStartUs;
+                        // Preserve discovered non-crypto facts with cancelled flag.
+                        result.wasCancelled = true;
+                    } else if (verifyStartUs) {
+                        metrics.verifyUs = doneUs - verifyStartUs;
+                    }
+                    platform.statusData.report = std::move(result);
+                    platform.statusData.hasReport = true;
+                }
+                platform.statusData.verifying = false;
+                bool launchNow = preLaunchPending &&
+                                 platform.statusData.report.state == install::InstallState::Ready;
+                preLaunchPending = false;
+                platform.statusData.preLaunchVerifying = false;
+                cancelStartUs = 0;
+                if (launchNow) {
+                    core.handle(Action::launch);
+                    if (core.finished())
+                        return 0;
+                    if (!v.renderer) {
+                        if (consoleInit(nullptr)) {
+                            printf("\n  %s\n", text(Key::failed));
+                            consoleUpdate(nullptr);
+                            svcSleepThread(2000000000LL);
+                            consoleExit(nullptr);
+                        }
+                        return 1;
+                    }
+                } else {
+                    core.handle(Action::refresh);
+                }
+            }
+        }
+
         padUpdate(&pad);
         auto b = padGetButtons(&pad);
-        auto y = padGetStickPos(&pad, 0).y;
+        auto stick = padGetStickPos(&pad, 0);
         auto before = now();
-        int old = nav.selected;
-        auto action =
-            nav.step({padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
-                      bool(b & HidNpadButton_A), bool(b & HidNpadButton_B), bool(b & HidNpadButton_Plus),
-                      bool(b & HidNpadButton_X), bool(b & HidNpadButton_Y), y},
-                     before / 1000);
+        int oldSel = nav.selected;
+        int oldAct = nav.statusAction;
+        auto action = nav.step(
+            {padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
+             bool(b & HidNpadButton_Left), bool(b & HidNpadButton_Right),
+             bool(b & HidNpadButton_A), bool(b & HidNpadButton_B), bool(b & HidNpadButton_Plus),
+             bool(b & HidNpadButton_X), bool(b & HidNpadButton_Y), stick.y, stick.x},
+            before / 1000, platform.statusData.verifying);
+
+        if (!nav.connected && preLaunchPending) {
+            cancelVerification();
+        }
+        if (preLaunchPending && (b & HidNpadButton_B)) {
+            cancelVerification();
+        }
+
         if (action == ui::Intent::exit) {
+            cancelVerification();
             core.handle(Action::quit);
             break;
         }
         if (action == ui::Intent::stats) {
+            cancelVerification();
             metrics.display(pad, platform, false);
             return 0;
         }
-        if (action == ui::Intent::launch && statusOf(core) != Key::ready)
-            action = ui::Intent::none;
-        if (action == ui::Intent::refresh || action == ui::Intent::launch) {
-            present(true);
-            core.handle(action == ui::Intent::launch ? Action::launch : Action::refresh);
-            if (core.finished())
-                return 0;
-            if (!v.renderer) {
-                if (consoleInit(nullptr)) {
-                    printf("\n  %s\n", text(Key::failed));
-                    consoleUpdate(nullptr);
-                    svcSleepThread(2000000000LL);
-                    consoleExit(nullptr);
-                }
-                return 1;
+        if (action == ui::Intent::verify) {
+            startVerification(false);
+        } else if (action == ui::Intent::cancel) {
+            cancelVerification();
+        } else if (action == ui::Intent::refresh) {
+            if (platform.statusData.verifying) {
+                cancelVerification();
+                platform.worker.stopAndJoin();
+                platform.statusData.verifying = false;
             }
-            nav.connected = false;
-            metrics.last = metrics.idleStart = 0;
-            continue;
+            u64 t0 = now();
+            platform.statusData.report = platform.manager.discover();
+            platform.statusData.hasReport = true;
+            metrics.discoveryUs = now() - t0;
+            core.handle(Action::refresh);
+        } else if (action == ui::Intent::launch) {
+            auto st = statusOf(core);
+            bool launchEligible = (st == Key::ready || st == Key::checking);
+            if (launchEligible) {
+                if (!platform.application() || !platform.nextLoad()) {
+                    core.handle(Action::refresh);
+                } else {
+                    // Mandatory pre-launch cryptographic verification before teardown/NextLoad.
+                    startVerification(true);
+                }
+            }
         }
+
         present(false);
         auto end = now();
         if (!metrics.ready && nav.connected)
             metrics.ready = end - start;
-        metrics.frame(end, nav.connected && !b && std::abs(y) < 9500, old != nav.selected ? before : 0);
+        bool moved = (oldSel != nav.selected || oldAct != nav.statusAction);
+        metrics.frame(end,
+                      nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
+                      moved ? before : 0, platform.statusData.verifying);
     }
     return platform.close() ? 0 : 1;
 }
