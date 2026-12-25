@@ -73,6 +73,8 @@ int main() {
             if (!walk(path, 10, true)) { fprintf(output, "ERROR %s\n", path); ok = false; }
         }
         fprintf(output, "%s\n", ok ? "COMPLETE" : "INCOMPLETE");
+        fflush(output);
+        svcSleepThread(2000000000LL);
         fclose(output);
     } else if (fd >= 0) {
         close(fd);
