@@ -8,6 +8,8 @@ sys.path.insert(0, "tools")
 from catalog import compile_catalog
 from check import validate
 from compare import inventory
+from pair import read_run
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 
@@ -34,6 +36,27 @@ class Resources(unittest.TestCase):
             path.read_text.return_value = "\n".join(invalid)
             with self.assertRaises(ValueError):
                 inventory(path)
+
+    def test_stock_recount(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "delay_ms").write_text("-105")
+            (root / "metrics.json").write_text(json.dumps(dict(
+                handheld_720p=True, effective_mhz=[1020, 460.8, 1331.2],
+                clock_samples=1, nro_sha256="fixture",
+                reps=[dict(fresh_fps=2, fresh_frames=2)])))
+            (root / "playback_rep1.json").write_text(json.dumps(dict(
+                song="test", pixelpeek=0, cue_tick_ns=2, first_note_ms=0, last_note_ms=1000)))
+            data = struct.pack("<8s4Q", b"GH3SWAP1", 0, 0, 5, 0)
+            for tick, status in [(1, 2), (2, 2), (3, 1), (4, 2), (1000000002, 2)]:
+                data += struct.pack("<QII", tick, 0, status)
+            swaps = root / "swaps.bin"
+            swaps.write_bytes(data)
+            self.assertEqual(read_run(root)[1]["fresh"], 2)
+            for bad in (data[:-1], data[:32] + bytes([1]) + data[33:]):
+                swaps.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    read_run(root)
 
     def test_nro(self):
         sample = bytearray(12288 + 56 + 16384)

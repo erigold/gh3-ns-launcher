@@ -1,4 +1,4 @@
-name: Foundation
+name: Launcher
 on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -16,7 +16,9 @@ jobs:
       - run: cmake --build build/host
       - run: ctest --test-dir build/host --output-on-failure
   switch:
-    if: ${{ startsWith(vars.DEVKITA64_IMAGE, 'devkitpro/devkita64@sha256:') }}
+    if: ${{ startsWith(vars.DEVKITA64_IMAGE, 'devkitpro/devkita64@sha256:') && vars.LAUNCHER_ASSETS != '' }}
+    env:
+      ASSETS: ${{ vars.LAUNCHER_ASSETS }}
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.DEVKITA64_IMAGE }}

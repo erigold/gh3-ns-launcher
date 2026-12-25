@@ -3,9 +3,14 @@ import json
 import sys
 from pathlib import Path
 
-KEYS = ("title start mode next target yes no ready missing invalid data blocked "
-        "unavailable failed queued controls checking exit trace events").split()
-
+KEYS = """title start mode next target yes no ready missing invalid data blocked unavailable
+failed queued controls checking exit trace events brand subtitle version launch
+status settings songs updates awards backup about openGame verify tune manage release
+progress protect credits pending prototype unchanged select back quit move refresh
+confirm confirmTitle confirmHint reconnect verified checkFailed detected supported
+directory hash launcher creator original gameCredit libraries fonts project noNext
+notApp missingFile badNro badData noLaunch waiting noDevice details metrics ok system
+frames times startup memory response cpu clocks cleanup videoError finish statsTitle""".split()
 
 def unique(pairs):
     result = {}
