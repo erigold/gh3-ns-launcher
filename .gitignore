@@ -1,0 +1,7 @@
+/build*/
+/evidence/
+__pycache__/
+.DS_Store
+*.nro
+*.elf
+*.nacp

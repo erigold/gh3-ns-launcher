@@ -1,0 +1,22 @@
+{
+  "title": "GH3-NS Launcher   /   0.1.0   /   Diagnostics",
+  "start": "Application initialized",
+  "mode": "Application mode",
+  "next": "NextLoad support",
+  "target": "Target and argv[0]",
+  "yes": "Yes",
+  "no": "No",
+  "ready": "Verified GH3-NS 0.5.0-69d4437",
+  "missing": "Game executable missing. Check the SD installation.",
+  "invalid": "Unsupported or unreadable game executable.",
+  "data": "Missing or unsupported game data.",
+  "blocked": "Open hbmenu in Application Mode.",
+  "unavailable": "NextLoad unavailable. Launch the game directly from hbmenu.",
+  "failed": "Loader rejected the request.",
+  "queued": "NextLoad accepted. Closing diagnostics.",
+  "controls": "[A] Launch game    [X] Refresh    [B / +] Exit",
+  "checking": "Checking installation...",
+  "exit": "Returning to the loader.",
+  "trace": "Hardware test build / instrumented launch",
+  "events": "Recent events"
+}

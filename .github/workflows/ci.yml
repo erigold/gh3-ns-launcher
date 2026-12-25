@@ -1,0 +1,28 @@
+name: Foundation
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  host:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build/host -DSANITIZE=ON
+      - run: cmake --build build/host
+      - run: ctest --test-dir build/host --output-on-failure
+  switch:
+    if: ${{ startsWith(vars.DEVKITA64_IMAGE, 'devkitpro/devkita64@sha256:') }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.DEVKITA64_IMAGE }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: make && make OUT=build/repeat
+      - run: cmp build/switch/gh3-ns-launcher.nro build/repeat/gh3-ns-launcher.nro
