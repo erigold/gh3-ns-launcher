@@ -419,8 +419,12 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     drawText(app::text(badgeKey), 730, 113, 260, badgeCol, 1.0f);
     put(A::rule, 236, 152, 756, 7);
 
-    std::string langVal = std::string(settings::SettingsManager::languageName(data.draft.languageId)) +
-                          " - " + app::text(K::setLangLocked);
+    std::string langVal =
+        data.crossLanguageSaves
+            ? (std::string("< ") + settings::SettingsManager::languageName(data.draft.languageId) +
+               " >")
+            : (std::string(settings::SettingsManager::languageName(data.draft.languageId)) +
+               " - " + app::text(K::setLangLocked));
 
     struct SettingRow {
         K labelKey;
@@ -443,8 +447,8 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
          false},
         {K::setLanguage,
          langVal,
-         ink,
-         false},
+         data.crossLanguageSaves ? green : ink,
+         !data.loadFailed && data.crossLanguageSaves},
     };
 
     int y = 172;

@@ -434,7 +434,7 @@ int main() {
         };
         std::string baseline = leg.baselineSha256;
         for (const auto& c : combos) {
-            ControlSettings d{};
+            ControlSettings d = leg.current;
             d.motionWhammy = c.wh;
             d.motionStarPower = c.sp;
             auto ap = mgr.apply(d, baseline);
@@ -462,6 +462,99 @@ int main() {
         badStrum.strumming = StrummingMode::JoyConMotion;
         check(mgr.apply(badStrum, baseline).error == SettingsError::UnsupportedFeature,
               "motion strumming remains blocked until physical validation passes");
+    }
+
+    // 13. Phase 4.2 Candidate A+B: editable 5-language selector gated strictly by verified SHA-256
+    {
+        auto candCaps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "dc79da7ac75c077b1660308942058119b90fc546ded86e10cd889f6832ac73fb");
+        check(candCaps.independentMotion && !candCaps.motionStrumming &&
+                  candCaps.crossLanguageSaves,
+              "0.5.0-p42-candidate reports independentMotion=true, motionStrumming=false, crossLanguageSaves=true");
+
+        // Language cycling covers all 5 Multi5 IDs cleanly in both directions.
+        check(SettingsManager::nextLanguage(1, 1) == 3 && SettingsManager::nextLanguage(3, 1) == 4 &&
+                  SettingsManager::nextLanguage(4, 1) == 5 &&
+                  SettingsManager::nextLanguage(5, 1) == 6 &&
+                  SettingsManager::nextLanguage(6, 1) == 1 &&
+                  SettingsManager::nextLanguage(1, -1) == 6,
+              "Multi5 language cycling forward/backward");
+
+        // On 0.5.0-69d4437 (crossLanguageSaves=false), language edits MUST be rejected.
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = install::capabilitiesForVerifiedSha256(
+                install::kDefaultManifest,
+                "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7");
+            PosixSettingsFs pfs;
+            const std::string orig = "gh3_renderer = \"native\"\n";
+            pfs.writeAllAndSync(cfg.configPath, orig);
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            ControlSettings want = ld.current;
+            want.languageId = 5;
+            auto ap = mgr.apply(want, ld.baselineSha256);
+            check(ap.error == SettingsError::UnsupportedFeature,
+                  "language edit rejected on 0.5.0-69d4437");
+            std::string after;
+            pfs.readAll(cfg.configPath, after);
+            check(after == orig, "gh3.toml unchanged after rejected language edit");
+        }
+
+        // On 0.5.0-p42-candidate, all 5 languages + independent motion apply transactionally & restore cleanly.
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = candCaps;
+            PosixSettingsFs pfs;
+            const std::string orig =
+                "# keep this comment\ngh3_renderer = \"native\"\ngh3_native_max_anisotropy = 2\n";
+            pfs.writeAllAndSync(cfg.configPath, orig);
+            const std::string origSha = shaOf(orig);
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            check(ld.error == SettingsError::Ok && ld.current.languageId == 1, "cand default EN");
+
+            std::string base = ld.baselineSha256;
+            for (uint32_t langId : {3u, 4u, 5u, 6u, 1u}) {
+                ControlSettings want{};
+                want.motionWhammy = (langId == 5 || langId == 6);
+                want.motionStarPower = (langId == 3 || langId == 5);
+                want.languageId = langId;
+                auto ap = mgr.apply(want, base);
+                check(ap.error == SettingsError::Ok, "cand language+motion apply ok");
+                base = ap.newSha256;
+                auto rd = mgr.load();
+                check(rd.error == SettingsError::Ok && rd.current.languageId == langId &&
+                          rd.current.motionWhammy == want.motionWhammy &&
+                          rd.current.motionStarPower == want.motionStarPower,
+                      "cand language+motion reload matched");
+                std::string raw;
+                pfs.readAll(cfg.configPath, raw);
+                check(raw.find("# keep this comment") != std::string::npos &&
+                          raw.find("gh3_native_max_anisotropy = 2") != std::string::npos,
+                      "unrelated comments and TOML keys preserved");
+            }
+
+            // Reject invalid language ID
+            ControlSettings badLang{};
+            badLang.languageId = 99;
+            check(mgr.apply(badLang, base).error == SettingsError::IncompatibleCombination,
+                  "invalid language ID rejected");
+
+            // Reject motion strumming
+            ControlSettings badStrum{};
+            badStrum.strumming = StrummingMode::JoyConMotion;
+            check(mgr.apply(badStrum, base).error == SettingsError::UnsupportedFeature,
+                  "motion strumming still blocked on p42-candidate");
+
+            // Verify restorePrevious works cleanly
+            auto rst = mgr.restorePrevious();
+            check(rst.error == SettingsError::Ok, "restorePrevious ok after language edits");
+            (void)origSha;
+        }
     }
 
     std::puts("settings_tests: ALL PASS");

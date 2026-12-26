@@ -45,7 +45,7 @@ struct ControlSettings {
 
     bool operator==(const ControlSettings& o) const {
         return motionWhammy == o.motionWhammy && motionStarPower == o.motionStarPower &&
-               strumming == o.strumming;
+               strumming == o.strumming && languageId == o.languageId;
     }
     bool operator!=(const ControlSettings& o) const { return !(*this == o); }
 };
@@ -113,8 +113,10 @@ public:
     // Check whether a valid, SHA-256-verified backup currently exists.
     bool hasVerifiedBackup(std::string& outSha256) const;
 
-    // Human-readable English language name for read-only display.
+    // Human-readable English language name and Multi5 language cycle helpers.
     static const char* languageName(uint32_t id);
+    static bool isSupportedLanguage(uint32_t id);
+    static uint32_t nextLanguage(uint32_t currentId, int delta = 1);
 
     const SettingsConfig& config() const { return config_; }
 

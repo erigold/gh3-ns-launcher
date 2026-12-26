@@ -71,6 +71,23 @@ const char* SettingsManager::languageName(uint32_t id) {
     }
 }
 
+bool SettingsManager::isSupportedLanguage(uint32_t id) {
+    return id == 1 || id == 3 || id == 4 || id == 5 || id == 6;
+}
+
+uint32_t SettingsManager::nextLanguage(uint32_t currentId, int delta) {
+    static constexpr uint32_t kLangs[5] = {1, 3, 4, 5, 6};
+    int idx = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (kLangs[i] == currentId) {
+            idx = i;
+            break;
+        }
+    }
+    int step = delta < 0 ? -1 : 1;
+    return kLangs[(idx + step + 5) % 5];
+}
+
 bool SettingsManager::pathsSafe() const {
     if (!install::isValidRootPath(config_.installRoot)) return false;
     if (!install::isValidRootPath(config_.backupDir)) return false;
@@ -88,6 +105,10 @@ SettingsError SettingsManager::validateDesired(const ControlSettings& desired,
     }
     if (!caps.independentMotion && desired.motionWhammy != desired.motionStarPower) {
         outDetail = "Selected build couples Motion Whammy and Motion Star Power; toggle both together";
+        return SettingsError::IncompatibleCombination;
+    }
+    if (caps.crossLanguageSaves && !isSupportedLanguage(desired.languageId)) {
+        outDetail = "Unsupported user_language value; allowed: English, German, French, Spanish, Italian";
         return SettingsError::IncompatibleCombination;
     }
     outDetail.clear();
@@ -408,7 +429,26 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         return out;
     }
 
-    // 2. Patch ONLY authorized parameters (never user_language or unrelated keys)
+    // Check read-only vs editable user_language policy against verified build capabilities
+    uint32_t currentLangId = 1;
+    bool currentLangExplicit = false;
+    if (const auto* lang = doc.findRoot("user_language")) {
+        if (lang->value.type != TomlType::Int || lang->value.intVal < 0 || lang->value.intVal > 255) {
+            out.error = SettingsError::InvalidToml;
+            out.detail = "Invalid user_language value in gh3.toml";
+            return out;
+        }
+        currentLangExplicit = true;
+        currentLangId = static_cast<uint32_t>(lang->value.intVal);
+    }
+    const bool languageChanged = (desired.languageId != currentLangId);
+    if (languageChanged && !config_.capabilities.crossLanguageSaves) {
+        out.error = SettingsError::UnsupportedFeature;
+        out.detail = "Game Language editing is disabled for builds without verified cross-language save support";
+        return out;
+    }
+
+    // 2. Patch ONLY authorized parameters (never unrelated keys)
     std::vector<RootPatch> patches = {
         {"input_guitar_alt", enableMotion ? "true" : "false"},
         {"input_guitar_motion_physical", enableMotion ? "true" : "false"},
@@ -418,6 +458,9 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
             {"input_guitar_motion_physical_whammy", desired.motionWhammy ? "true" : "false"});
         patches.push_back(
             {"input_guitar_motion_physical_star_power", desired.motionStarPower ? "true" : "false"});
+    }
+    if (config_.capabilities.crossLanguageSaves && (languageChanged || currentLangExplicit)) {
+        patches.push_back({"user_language", std::to_string(desired.languageId)});
     }
     std::string newText;
     std::string patchErr;

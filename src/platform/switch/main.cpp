@@ -313,6 +313,7 @@ int main() {
         sd.loaded = true;
         sd.hasBackup = res.hasValidBackup;
         sd.independentMotion = caps.independentMotion;
+        sd.crossLanguageSaves = caps.crossLanguageSaves;
         if (res.error != settings::SettingsError::Ok) {
             sd.loadFailed = true;
             sd.hasMessage = true;
@@ -489,8 +490,13 @@ int main() {
                     sd.hasMessage = true;
                     sd.messageKey = Key::setStrumNotice;
                 } else if (nav.settingsRow == 3) {
-                    sd.hasMessage = true;
-                    sd.messageKey = Key::setLangNotice;
+                    if (sd.crossLanguageSaves) {
+                        sd.draft.languageId = settings::SettingsManager::nextLanguage(
+                            sd.draft.languageId, nav.lastToggleDir);
+                    } else {
+                        sd.hasMessage = true;
+                        sd.messageKey = Key::setLangNotice;
+                    }
                 }
             }
         } else if (action == ui::Intent::settingsApply) {

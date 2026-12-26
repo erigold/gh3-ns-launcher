@@ -27,6 +27,7 @@ struct Navigation {
     int statusAction = 0;   // Installation Status: 0 = Verify/Cancel, 1 = Refresh, 2 = Back
     int settingsRow = 0;    // Settings: 0=Whammy, 1=StarPower, 2=Strumming, 3=Language, 4=Actions
     int settingsAction = 0; // Settings Action row: 0=Apply, 1=Discard, 2=Restore, 3=Back
+    int lastToggleDir = 1;  // -1 when toggled Left, +1 when toggled Right or A
     bool detail = false, connected = false;
     Intent step(Input in, uint64_t ms, bool verifying = false) {
         if (!in.connected) {
@@ -79,6 +80,7 @@ struct Navigation {
                 } else {
                     direction = dir;
                     hDirection = hdir;
+                    lastToggleDir = hdir;
                     return Intent::settingsToggle;
                 }
             }
@@ -105,6 +107,7 @@ struct Navigation {
                 detail = false;
             } else if (selected == 2) {
                 if (settingsRow < 4) {
+                    lastToggleDir = 1;
                     return Intent::settingsToggle;
                 }
                 if (settingsAction == 0) return Intent::settingsApply;

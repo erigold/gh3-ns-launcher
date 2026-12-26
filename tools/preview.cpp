@@ -102,6 +102,18 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_coupled.bmp").c_str()))
         return 3;
 
+    // Phase 4.2 Candidate A+B: independent motion + editable Multi5 language selector
+    nav.settingsRow = 3;
+    setData.independentMotion = true;
+    setData.crossLanguageSaves = true;
+    setData.draft.motionWhammy = true;
+    setData.draft.motionStarPower = false;
+    setData.draft.languageId = 5;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_p42_lang_selector.bmp").c_str()))
+        return 3;
+
     v.close();
     SDL_FreeSurface(surface);
 }
