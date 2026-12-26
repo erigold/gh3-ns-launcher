@@ -1,4 +1,5 @@
 #pragma once
+#include "install/manifest.hpp"
 #include "settings/storage.hpp"
 #include "settings/toml.hpp"
 #include <cstdint>
@@ -54,6 +55,7 @@ struct SettingsConfig {
     std::string configPath = kDefaultConfigPath;
     std::string backupDir = kDefaultBackupDir;
     uint64_t minFreeSpaceBytes = 65536u;
+    install::BuildCapabilities capabilities{};
 };
 
 struct RecoveryOutcome {
@@ -94,8 +96,12 @@ public:
     // Load gh3.toml, validate TOML syntax, read current control settings and read-only language.
     LoadOutcome load() const;
 
-    // Pure validation of desired ControlSettings against stable 0.5.0-69d4437 capabilities.
-    static SettingsError validateDesired(const ControlSettings& desired, std::string& outDetail);
+    // Pure validation of desired ControlSettings against active build capabilities.
+    static SettingsError validateDesired(const ControlSettings& desired, std::string& outDetail,
+                                         const install::BuildCapabilities& caps = {});
+
+    void setCapabilities(const install::BuildCapabilities& caps) { config_.capabilities = caps; }
+    const install::BuildCapabilities& capabilities() const { return config_.capabilities; }
 
     // Transactional apply: detect external modification, verify free space, create/verify
     // backup, write journal, stage & sync temp, replace safely, verify SHA-256, rollback on fault.

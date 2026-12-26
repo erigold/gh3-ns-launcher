@@ -80,13 +80,14 @@ bool SettingsManager::pathsSafe() const {
 }
 
 SettingsError SettingsManager::validateDesired(const ControlSettings& desired,
-                                               std::string& outDetail) {
-    if (desired.strumming == StrummingMode::JoyConMotion) {
-        outDetail = "Joy-Con motion strumming is not implemented in GH3-NS 0.5.0-69d4437";
+                                               std::string& outDetail,
+                                               const install::BuildCapabilities& caps) {
+    if (desired.strumming == StrummingMode::JoyConMotion && !caps.motionStrumming) {
+        outDetail = "Joy-Con motion strumming is not validated for the selected GH3-NS build";
         return SettingsError::UnsupportedFeature;
     }
-    if (desired.motionWhammy != desired.motionStarPower) {
-        outDetail = "0.5.0-69d4437 couples Motion Whammy and Motion Star Power; toggle both together";
+    if (!caps.independentMotion && desired.motionWhammy != desired.motionStarPower) {
+        outDetail = "Selected build couples Motion Whammy and Motion Star Power; toggle both together";
         return SettingsError::IncompatibleCombination;
     }
     outDetail.clear();
@@ -272,8 +273,21 @@ LoadOutcome SettingsManager::load() const {
     }
 
     bool motionActive = guitarAlt && physical && !synth && !dualSynth;
-    out.current.motionWhammy = motionActive;
-    out.current.motionStarPower = motionActive;
+    if (config_.capabilities.independentMotion) {
+        bool whammyEnabled = readRootBool(doc, "input_guitar_motion_physical_whammy", true, typesOk);
+        bool starPowerEnabled =
+            readRootBool(doc, "input_guitar_motion_physical_star_power", true, typesOk);
+        if (!typesOk) {
+            out.error = SettingsError::InvalidToml;
+            out.detail = "Expected boolean value for independent motion channel flag in gh3.toml";
+            return out;
+        }
+        out.current.motionWhammy = motionActive && whammyEnabled;
+        out.current.motionStarPower = motionActive && starPowerEnabled;
+    } else {
+        out.current.motionWhammy = motionActive;
+        out.current.motionStarPower = motionActive;
+    }
     out.current.strumming = StrummingMode::Controller;
     out.baselineSha256 = sha256String(text);
     out.error = SettingsError::Ok;
@@ -345,7 +359,7 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         return out;
     }
 
-    out.error = validateDesired(desired, out.detail);
+    out.error = validateDesired(desired, out.detail, config_.capabilities);
     if (out.error != SettingsError::Ok) return out;
 
     // 1. Read current file and detect external modification
@@ -385,7 +399,9 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         out.detail = "Invalid boolean type in motion provider flags";
         return out;
     }
-    const bool enableMotion = desired.motionWhammy && desired.motionStarPower;
+    const bool enableMotion = config_.capabilities.independentMotion
+                                  ? (desired.motionWhammy || desired.motionStarPower)
+                                  : (desired.motionWhammy && desired.motionStarPower);
     if (enableMotion && (synth || dualSynth)) {
         out.error = SettingsError::ConflictingProviders;
         out.detail = "Synthetic motion provider active in gh3.toml; resolve conflict first";
@@ -397,6 +413,12 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         {"input_guitar_alt", enableMotion ? "true" : "false"},
         {"input_guitar_motion_physical", enableMotion ? "true" : "false"},
     };
+    if (config_.capabilities.independentMotion) {
+        patches.push_back(
+            {"input_guitar_motion_physical_whammy", desired.motionWhammy ? "true" : "false"});
+        patches.push_back(
+            {"input_guitar_motion_physical_star_power", desired.motionStarPower ? "true" : "false"});
+    }
     std::string newText;
     std::string patchErr;
     if (!patchRootToml(currentText, patches, newText, patchErr)) {

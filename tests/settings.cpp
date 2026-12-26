@@ -374,6 +374,96 @@ int main() {
         check(mgr.load().error == SettingsError::InvalidToml, "wrong type rejected on load");
     }
 
+    // 12. Phase 4.1 capability detection: 0.5.0-69d4437 vs independent-motion build vs unknown
+    {
+        auto stableCaps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7");
+        check(!stableCaps.independentMotion && !stableCaps.motionStrumming &&
+                  !stableCaps.crossLanguageSaves,
+              "0.5.0-69d4437 reports conservative coupled capabilities");
+
+        auto indepCaps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "52f419aac46810df64950f66952ffee953f11e7b594bc6244684b753d3a177ed");
+        check(indepCaps.independentMotion && !indepCaps.motionStrumming &&
+                  !indepCaps.crossLanguageSaves,
+              "p41-indep-motion reports independentMotion=true only");
+
+        auto saveCaps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "82dd79d9a5acacbbda58b0eb4f51739082bab6303eb37d45ec267836979754f1");
+        check(!saveCaps.independentMotion && !saveCaps.motionStrumming &&
+                  saveCaps.crossLanguageSaves,
+              "p41-save-compat reports crossLanguageSaves=true only");
+
+        auto unknownCaps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "0000000000000000000000000000000000000000000000000000000000000000");
+        check(!unknownCaps.independentMotion && !unknownCaps.motionStrumming &&
+                  !unknownCaps.crossLanguageSaves,
+              "unknown SHA-256 falls back to conservative capabilities");
+
+        TempDir td;
+        auto cfg = makeCfg(td.root);
+        cfg.capabilities = indepCaps;
+        PosixSettingsFs pfs;
+        // Legacy gh3.toml with physical motion on and NO independent flags -> loads as both true.
+        pfs.writeAllAndSync(cfg.configPath,
+                            "gh3_renderer = \"native\"\n"
+                            "input_guitar_alt = true\n"
+                            "input_guitar_motion_physical = true\n"
+                            "user_language = 5\n");
+        SettingsManager mgr(pfs, cfg);
+        auto leg = mgr.load();
+        check(leg.error == SettingsError::Ok && leg.current.motionWhammy &&
+                  leg.current.motionStarPower && leg.current.languageId == 5,
+              "legacy gh3.toml loads as (true, true) on independent-motion build");
+
+        // All 4 combinations must apply cleanly and preserve user_language untouched.
+        struct Combo {
+            bool wh;
+            bool sp;
+            bool expectMaster;
+        };
+        const Combo combos[] = {
+            {true, false, true},
+            {false, true, true},
+            {false, false, false},
+            {true, true, true},
+        };
+        std::string baseline = leg.baselineSha256;
+        for (const auto& c : combos) {
+            ControlSettings d{};
+            d.motionWhammy = c.wh;
+            d.motionStarPower = c.sp;
+            auto ap = mgr.apply(d, baseline);
+            check(ap.error == SettingsError::Ok, "independent combo apply succeeded");
+            baseline = ap.newSha256;
+            auto rd = mgr.load();
+            check(rd.error == SettingsError::Ok && rd.current.motionWhammy == c.wh &&
+                      rd.current.motionStarPower == c.sp && rd.current.languageId == 5,
+                  "independent combo round-trip preserved exact flags and user_language");
+            std::string raw;
+            pfs.readAll(cfg.configPath, raw);
+            auto doc = parseToml(raw);
+            check(doc.valid && doc.findRoot("input_guitar_alt")->value.boolVal == c.expectMaster &&
+                      doc.findRoot("input_guitar_motion_physical")->value.boolVal ==
+                          c.expectMaster &&
+                      doc.findRoot("input_guitar_motion_physical_whammy")->value.boolVal == c.wh &&
+                      doc.findRoot("input_guitar_motion_physical_star_power")->value.boolVal ==
+                          c.sp &&
+                      doc.findRoot("user_language")->value.intVal == 5,
+                  "TOML keys match independent motion contract and never alter user_language");
+        }
+
+        // StrummingMode::JoyConMotion remains blocked even on independent-motion build.
+        ControlSettings badStrum{};
+        badStrum.strumming = StrummingMode::JoyConMotion;
+        check(mgr.apply(badStrum, baseline).error == SettingsError::UnsupportedFeature,
+              "motion strumming remains blocked until physical validation passes");
+    }
+
     std::puts("settings_tests: ALL PASS");
     return 0;
 }

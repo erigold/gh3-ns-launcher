@@ -301,12 +301,18 @@ int main() {
     bool workerDiscoverOnly = false;
 
     auto loadSettingsState = [&]() {
+        const auto caps = platform.statusData.hasReport && platform.statusData.report.nroHashed
+                              ? install::capabilitiesForVerifiedSha256(
+                                    install::kDefaultManifest, platform.statusData.report.nroSha256)
+                              : install::BuildCapabilities{};
+        platform.settingsMgr.setCapabilities(caps);
         u64 t0 = now();
         auto res = platform.settingsMgr.load();
         metrics.settingsLoadUs = now() - t0;
         auto &sd = platform.settingsData;
         sd.loaded = true;
         sd.hasBackup = res.hasValidBackup;
+        sd.independentMotion = caps.independentMotion;
         if (res.error != settings::SettingsError::Ok) {
             sd.loadFailed = true;
             sd.hasMessage = true;

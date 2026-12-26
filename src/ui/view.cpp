@@ -471,7 +471,7 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     if (data.hasMessage) {
         noteKey = data.messageKey;
         noteColor = data.messageIsError ? red : (data.messageIsOk ? green : amber);
-    } else if (data.draft.motionWhammy != data.draft.motionStarPower) {
+    } else if (!data.independentMotion && data.draft.motionWhammy != data.draft.motionStarPower) {
         noteKey = K::setCoupledNote;
         noteColor = amber;
     } else if (pending) {

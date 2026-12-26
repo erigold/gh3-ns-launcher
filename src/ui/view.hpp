@@ -26,6 +26,7 @@ struct SettingsViewData {
     bool loaded = false;
     bool loadFailed = false;
     bool hasBackup = false;
+    bool independentMotion = false;
     bool messageIsError = false;
     bool messageIsOk = false;
     settings::ControlSettings saved{};

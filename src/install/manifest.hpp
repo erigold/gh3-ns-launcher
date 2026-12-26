@@ -5,11 +5,18 @@
 
 namespace install {
 
+struct BuildCapabilities {
+    bool independentMotion = false;
+    bool motionStrumming = false;
+    bool crossLanguageSaves = false;
+};
+
 struct KnownBuild {
     const char* id;
     const char* sha256;
     uint64_t expectedSize;
     bool hasExactSize;
+    BuildCapabilities caps{};
 };
 
 struct KnownXexRevision {
@@ -48,27 +55,43 @@ inline constexpr KnownBuild kKnownBuilds[] = {
     {"0.5.0-69d4437",
      "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7",
      65734710u,
-     true},
+     true,
+     {false, false, false}},
+    {"0.5.0-p41-indep-motion",
+     "52f419aac46810df64950f66952ffee953f11e7b594bc6244684b753d3a177ed",
+     65738806u,
+     true,
+     {true, false, false}},
+    {"0.5.0-p41-save-compat",
+     "82dd79d9a5acacbbda58b0eb4f51739082bab6303eb37d45ec267836979754f1",
+     65759286u,
+     true,
+     {false, false, true}},
     {"0.5.0-a2d52a3",
      "2eefc6099493c88182e77ff4fb2f1a5a4a2582f592d14b6420600233da521c4a",
      65706038u,
-     true},
+     true,
+     {false, false, false}},
     {"0.5.0-78d777e",
      "3c562b4a471c0d83c4c97c0c62307abe9cc29cebd2f902ed48ed680c46732efd",
      65599542u,
-     true},
+     true,
+     {false, false, false}},
     {"0.5.0-d6-bf-fix",
      "47410300c796692f392dab8f709faba0f9281b2b819320cb3c2e93e0ea6acedd",
      0u,
-     false},
+     false,
+     {false, false, false}},
     {"0.5.0-docker",
      "d26d88a6fcd3f86292d6a6a8ccb81f4dbacd3fb8e7198f03c118eb433901465f",
      0u,
-     false},
+     false,
+     {false, false, false}},
     {"0.5.0-win64",
      "ba3b1ddb0a8220818bb7a3049ec0cf4a77e1a5d7c04081f58fdd100bfe6a0410",
      0u,
-     false},
+     false,
+     {false, false, false}},
 };
 
 inline constexpr KnownXexRevision kKnownRevisions[] = {
@@ -135,6 +158,12 @@ inline const KnownBuild* findBuildBySha256(const Manifest& m, std::string_view s
         if (sha == m.builds[i].sha256) return &m.builds[i];
     }
     return nullptr;
+}
+
+inline BuildCapabilities capabilitiesForVerifiedSha256(const Manifest& m, std::string_view sha) {
+    if (sha.empty()) return {};
+    if (const auto* b = findBuildBySha256(m, sha)) return b->caps;
+    return {};
 }
 
 inline const KnownXexRevision* findRevisionByHeader(const Manifest& m,
