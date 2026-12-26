@@ -26,6 +26,11 @@ enum class Intent {
     songsStartTransfer,
     songsStopTransfer,
     songsDeleteConfirm,
+    openUpdates,
+    updatesCheck,
+    updatesInstall,
+    updatesRestart,
+    updatesCancel,
 };
 enum class SongsSubmode {
     library = 0,
@@ -42,8 +47,10 @@ struct Navigation {
     int songIndex = 0;       // Selected song index in library
     int songsAction = 0;     // 0=Transfer, 1=Delete, 2=Refresh, 3=Back
     int deleteConfirmBtn = 0; // 0=Cancel (safe default), 1=Confirm Delete
+    int updatesAction = 0;   // Updates: 0=Check/Cancel, 1=Download&Install/Restart, 2=Back
     bool detail = false, connected = false;
-    Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0) {
+    Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0,
+                bool updating = false, bool restartReady = false) {
         if (!in.connected) {
             connected = false;
             detail = false;
@@ -68,6 +75,9 @@ struct Navigation {
         if (in.quit && !prev.quit)
             return Intent::exit;
         if (in.back && !prev.back) {
+            if (detail && selected == 4 && updating) {
+                return Intent::updatesCancel;
+            }
             if (detail && selected == 3) {
                 if (songsMode == SongsSubmode::deleteConfirm) {
                     songsMode = SongsSubmode::library;
@@ -87,6 +97,9 @@ struct Navigation {
         if (in.refresh && !prev.refresh) {
             if (detail && selected == 3 && songsMode == SongsSubmode::library) {
                 return Intent::songsRefresh;
+            }
+            if (detail && selected == 4) {
+                return updating ? Intent::none : Intent::updatesCheck;
             }
             return Intent::refresh;
         }
@@ -134,6 +147,10 @@ struct Navigation {
                 }
             }
         }
+        if (detail && selected == 4 && hdir && (hDirection != hdir || ms >= hRepeat)) {
+            updatesAction = (updatesAction + hdir + 3) % 3;
+            hRepeat = ms + (hDirection == hdir ? 130 : 370);
+        }
         direction = dir;
         hDirection = hdir;
         if (!dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
@@ -152,6 +169,10 @@ struct Navigation {
                     songsAction = 0;
                     deleteConfirmBtn = 0;
                     return Intent::openSongs;
+                }
+                if (selected == 4) {
+                    updatesAction = 0;
+                    return Intent::openUpdates;
                 }
             } else if (selected == 0) {
                 return Intent::launch;
@@ -198,6 +219,16 @@ struct Navigation {
                     songsMode = SongsSubmode::library;
                     return Intent::songsStopTransfer;
                 }
+            } else if (selected == 4) {
+                if (updatesAction == 0) {
+                    return updating ? Intent::updatesCancel : Intent::updatesCheck;
+                }
+                if (updatesAction == 1) {
+                    if (updating) return Intent::none;
+                    return restartReady ? Intent::updatesRestart : Intent::updatesInstall;
+                }
+                if (updating) return Intent::updatesCancel;
+                detail = false;
             }
         }
         return Intent::none;

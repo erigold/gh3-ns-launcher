@@ -6,6 +6,7 @@
 #include "settings/manager.hpp"
 #include "songs/manager.hpp"
 #include "songs/transfer_server.hpp"
+#include "update/manager.hpp"
 #include <SDL.h>
 #include <string>
 #include <string_view>
@@ -50,6 +51,22 @@ struct SongsViewData {
     std::string messageText;
 };
 
+struct UpdatesViewData {
+    bool busy = false;
+    bool checking = false;
+    bool installing = false;
+    bool restartReady = false;
+    bool hasCheck = false;
+    update::CheckReport report{};
+    update::ProgressInfo progress{};
+    update::InstallResult lastInstall{};
+    bool hasMessage = false;
+    bool messageIsError = false;
+    bool messageIsOk = false;
+    std::string messageText;
+    std::string installedLauncherVersion = update::kLauncherVersion;
+};
+
 struct View {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
@@ -59,7 +76,8 @@ struct View {
     void draw(const Navigation &nav, app::Key status, bool checking = false,
               const StatusViewData *statusData = nullptr,
               const SettingsViewData *settingsData = nullptr,
-              const SongsViewData *songsData = nullptr);
+              const SongsViewData *songsData = nullptr,
+              const UpdatesViewData *updatesData = nullptr);
     void close();
     ~View() { close(); }
     View() = default;
@@ -75,5 +93,6 @@ struct View {
                                 const StatusViewData &data);
     void drawSettingsModal(const Navigation &nav, const SettingsViewData &data);
     void drawCustomSongsModal(const Navigation &nav, const SongsViewData &data);
+    void drawUpdatesModal(const Navigation &nav, const UpdatesViewData &data);
 };
 } // namespace ui

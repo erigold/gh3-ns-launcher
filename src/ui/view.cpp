@@ -730,8 +730,205 @@ void View::drawCustomSongsModal(const Navigation &nav, const SongsViewData &data
     }
 }
 
+void View::drawUpdatesModal(const Navigation &nav, const UpdatesViewData &data) {
+    put(A::panel, 118, 34, 1044, 594, -0.5);
+    put(A::tape, 96, 12);
+    put(A::tape, 1072, 534);
+
+    // Header + overall badge
+    label(K::updTitle, 236, 126, 360, ink, 38);
+    auto statusBadgeColor = [&](update::UpdateStatus st) -> int {
+        switch (st) {
+        case update::UpdateStatus::UpToDate: return green;
+        case update::UpdateStatus::UpdateAvailable: return amber;
+        case update::UpdateStatus::UnableToCheck:
+        case update::UpdateStatus::IncompatibleUpdate: return red;
+        default: return ink;
+        }
+    };
+    auto statusKeyFor = [&](update::UpdateStatus st) -> K {
+        switch (st) {
+        case update::UpdateStatus::UpToDate: return K::updUpToDate;
+        case update::UpdateStatus::UpdateAvailable: return K::updAvailable;
+        case update::UpdateStatus::UnknownInstalledVersion: return K::updUnknownVer;
+        case update::UpdateStatus::UnableToCheck: return K::updUnableCheck;
+        case update::UpdateStatus::UpdateUnavailable: return K::updUnavailable;
+        case update::UpdateStatus::IncompatibleUpdate: return K::updIncompatible;
+        default: return K::valUnverified;
+        }
+    };
+
+    A hdrBadge = data.busy
+                     ? A::update_yellow
+                     : (data.restartReady
+                            ? A::ready_green
+                            : (data.messageIsError
+                                   ? A::error_red
+                                   : (data.hasCheck &&
+                                              data.report.launcher.status ==
+                                                  update::UpdateStatus::UpdateAvailable
+                                          ? A::update_yellow
+                                          : A::ready_green)));
+    std::string hdrText = data.busy
+                              ? (data.checking ? app::text(K::updChecking)
+                                               : app::text(K::updDownloading))
+                              : (data.restartReady
+                                     ? app::text(K::updRestart)
+                                     : (data.hasCheck
+                                            ? app::text(statusKeyFor(data.report.launcher.status))
+                                            : app::text(K::updTitle)));
+    int hdrCol = data.busy ? amber : (data.messageIsError ? red : (data.restartReady ? green : ink));
+    put(hdrBadge, 650, 112, 28, 28);
+    drawText(hdrText, 686, 113, 306, hdrCol, 0.92f);
+    put(A::rule, 236, 152, 756, 7);
+
+    // Section 1: GH3-NS (top box)
+    SDL_Rect gh3Box{236, 166, 756, 112};
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 20);
+    SDL_RenderFillRect(renderer, &gh3Box);
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 110);
+    SDL_RenderDrawRect(renderer, &gh3Box);
+    drawText(app::text(K::updGh3Header), 250, 173, 240, red, 0.96f);
+    if (data.hasCheck) {
+        const auto &g = data.report.gh3;
+        std::string gStatus = app::text(statusKeyFor(g.status));
+        drawText(gStatus, 540, 173, 438, statusBadgeColor(g.status), 0.90f);
+        std::string gVer = std::string(app::text(K::updInstalled)) + ": " +
+                           (g.installedVersion.empty() ? app::text(K::valUnknown)
+                                                       : g.installedVersion) +
+                           "   |   " + app::text(K::updLatest) + ": " +
+                           (g.latestVersion.empty() ? "-" : g.latestVersion);
+        drawText(gVer, 250, 204, 728, ink, 0.84f);
+        std::string gNotes = g.releaseNotes.empty() ? g.statusDetail : g.releaseNotes;
+        drawText(std::string(app::text(K::updNotes)) + ": " + gNotes, 250, 228, 728, ink, 0.78f);
+        std::string instLine = std::string(app::text(K::updInstallerReq)) + " " +
+                               (g.installerUrl.empty() ? update::kOfficialInstallerUrl
+                                                       : g.installerUrl);
+        drawText(instLine, 250, 252, 728, amber, 0.76f);
+    } else {
+        drawText(app::text(K::updIdleHint), 250, 212, 728, ink, 0.84f);
+    }
+
+    // Section 2: GH3-NS Launcher (middle box)
+    SDL_Rect lnBox{236, 286, 756, 112};
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 20);
+    SDL_RenderFillRect(renderer, &lnBox);
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 110);
+    SDL_RenderDrawRect(renderer, &lnBox);
+    drawText(app::text(K::updLauncherHeader), 250, 293, 280, red, 0.96f);
+    std::string instLnVer = data.installedLauncherVersion.empty() ? update::kLauncherVersion
+                                                                  : data.installedLauncherVersion;
+    if (data.hasCheck) {
+        const auto &l = data.report.launcher;
+        std::string lStatus = data.restartReady ? app::text(K::updReadyRestart)
+                                                : app::text(statusKeyFor(l.status));
+        int lCol = data.restartReady ? green : statusBadgeColor(l.status);
+        drawText(lStatus, 540, 293, 438, lCol, 0.90f);
+        std::string lVer = std::string(app::text(K::updInstalled)) + ": " + instLnVer +
+                           "   |   " + app::text(K::updLatest) + ": " +
+                           (l.latestVersion.empty() ? "-" : l.latestVersion);
+        drawText(lVer, 250, 324, 728, ink, 0.84f);
+        std::string lNotes = l.releaseNotes.empty() ? l.statusDetail : l.releaseNotes;
+        drawText(std::string(app::text(K::updNotes)) + ": " + lNotes, 250, 348, 728, ink, 0.78f);
+        if (!l.statusDetail.empty()) {
+            drawText(l.statusDetail, 250, 372, 728, lCol, 0.78f);
+        }
+    } else {
+        drawText(std::string(app::text(K::updInstalled)) + ": " + instLnVer, 250, 326, 728, ink,
+                 0.86f);
+        drawText(app::text(K::updIdleHint), 250, 354, 728, ink, 0.82f);
+    }
+
+    // Progress bar / feedback banner
+    if (data.busy || data.restartReady) {
+        std::string phaseLine;
+        unsigned pct = 0;
+        if (data.checking) {
+            phaseLine = app::text(K::updChecking);
+            pct = 25;
+        } else if (data.restartReady) {
+            phaseLine = app::text(K::updReadyRestart);
+            pct = 100;
+        } else {
+            switch (data.progress.phase) {
+            case update::InstallPhase::Downloading: {
+                char pb[128];
+                std::snprintf(pb, sizeof pb, "%s %u%% (%s / %s)", app::text(K::updDownloading),
+                              data.progress.percent(),
+                              install::Manager::formatBytes(data.progress.bytesDownloaded).c_str(),
+                              install::Manager::formatBytes(data.progress.bytesTotal).c_str());
+                phaseLine = pb;
+                pct = data.progress.percent();
+                break;
+            }
+            case update::InstallPhase::Verifying:
+                phaseLine = app::text(K::updVerifying);
+                pct = 90;
+                break;
+            case update::InstallPhase::BackingUp:
+            case update::InstallPhase::Installing:
+                phaseLine = app::text(K::updInstalling);
+                pct = 96;
+                break;
+            default:
+                phaseLine = app::text(K::updDownloading);
+                pct = data.progress.percent();
+                break;
+            }
+        }
+        drawText(phaseLine, 240, 408, 748, data.restartReady ? green : amber, 0.84f);
+        SDL_Rect track{236, 436, 756, 20};
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 45);
+        SDL_RenderFillRect(renderer, &track);
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 180);
+        SDL_RenderDrawRect(renderer, &track);
+        int fillW = int((752u * pct) / 100u);
+        if (fillW > 0) {
+            SDL_Rect fill{238, 438, fillW, 16};
+            SDL_SetRenderDrawColor(renderer, data.restartReady ? 36 : 157,
+                                   data.restartReady ? 107 : 32, data.restartReady ? 53 : 29, 235);
+            SDL_RenderFillRect(renderer, &fill);
+        }
+    } else if (data.hasMessage && !data.messageText.empty()) {
+        int col = data.messageIsError ? red : (data.messageIsOk ? green : amber);
+        drawText(data.messageText, 240, 424, 748, col, 0.88f);
+    }
+
+    // 3 Action buttons: Check for Updates (or Cancel), Download & Install (or Restart), Back
+    const char *btnLabels[3] = {
+        app::text(data.busy ? K::updCancel : K::updCheck),
+        app::text(data.restartReady ? K::updRestart : K::updInstall),
+        app::text(K::back),
+    };
+    bool installEnabled =
+        !data.busy &&
+        (data.restartReady || (data.hasCheck && data.report.launcher.directInstallSupported &&
+                               data.report.launcher.status == update::UpdateStatus::UpdateAvailable));
+    const int btnX[3] = {236, 514, 816};
+    const int btnW[3] = {264, 288, 176};
+    for (int i = 0; i < 3; ++i) {
+        bool active = (nav.updatesAction == i);
+        bool dim = (i == 1 && !installEnabled);
+        if (active) {
+            put(A::selected, btnX[i], 480, btnW[i], 48, -0.5);
+            put(A::pick, btnX[i] - 18, 488, 30, 30, 8);
+        } else {
+            SDL_Rect box{btnX[i], 484, btnW[i], 40};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, dim ? 10 : 22);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, dim ? 90 : 160);
+            SDL_RenderDrawRect(renderer, &box);
+        }
+        int tw = measureText(btnLabels[i], 0.88f);
+        int tx = btnX[i] + std::max(10, (btnW[i] - tw) / 2);
+        int col = active ? paper : (i == 1 && data.restartReady ? green : (dim ? amber : ink));
+        drawText(btnLabels[i], tx, 493, btnW[i] - 18, col, 0.88f);
+    }
+}
+
 void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData,
-                const SettingsViewData *settingsData, const SongsViewData *songsData) {
+                const SettingsViewData *settingsData, const SongsViewData *songsData,
+                const UpdatesViewData *updatesData) {
     SDL_SetRenderDrawColor(renderer, 22, 21, 20, 255);
     SDL_RenderClear(renderer);
     put(A::bg, 0, 0);
@@ -759,7 +956,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
     bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
-    bool soon = nav.selected >= 4 && nav.selected <= 6;
+    bool soon = nav.selected >= 5 && nav.selected <= 6;
 
     A badge = soon         ? A::update_yellow
               : verifying  ? A::update_yellow
@@ -816,14 +1013,18 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     };
     shade({0, 650, 1280, 70}, 203);
     put(A::strip, -50, 650, 351, 82, 1);
-    label(K::version, 46, 685, 222, ink);
+    if (std::string_view(update::kLauncherVersion) == "0.4.0") {
+        label(K::version, 46, 685, 222, ink);
+    } else {
+        drawText(std::string("VERSION  ") + update::kLauncherVersion, 46, 672, 222, ink, 0.96f);
+    }
     auto hint = [&](A button, K key, int x, int width) {
         put(button, x, 669);
         label(key, x + 43, 685, width, paper);
     };
     bool canLaunch = (valid || unverified);
     if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 ||
-        nav.selected == 2 || nav.selected == 3)
+        nav.selected == 2 || nav.selected == 3 || nav.selected == 4)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
              401, 131);
     hint(A::button_b, K::back, 589, 100);
@@ -844,6 +1045,10 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         }
         if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 3 && songsData) {
             drawCustomSongsModal(nav, *songsData);
+            return;
+        }
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 4 && updatesData) {
+            drawUpdatesModal(nav, *updatesData);
             return;
         }
         put(A::panel, 284, 83, 712, 488, -1);
@@ -879,7 +1084,13 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         } else if (checking || !nav.connected) {
             put(A::frets, 534, 305);
         } else if (nav.selected == 7) {
-            line(K::launcher, red);
+            if (std::string_view(update::kLauncherVersion) == "0.4.0") {
+                line(K::launcher, red);
+            } else {
+                drawText(std::string("GH3-NS Launcher  ") + update::kLauncherVersion, 366, y - 10,
+                         548, red, 1.0f);
+                y += 41;
+            }
             line(K::creator);
             line(K::original);
             line(K::gameCredit);

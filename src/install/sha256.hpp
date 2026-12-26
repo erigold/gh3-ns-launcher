@@ -7,7 +7,9 @@
 #include <string>
 
 #ifdef __SWITCH__
+extern "C" {
 #include <switch/crypto/sha256.h>
+}
 #endif
 
 namespace install {

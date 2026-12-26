@@ -4,6 +4,9 @@
 #include "settings/manager.hpp"
 #include "songs/manager.hpp"
 #include "songs/transfer_server.hpp"
+#include "update/http_client.hpp"
+#include "update/manager.hpp"
+#include "update/worker.hpp"
 #include "ui/view.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -77,15 +80,31 @@ struct Switch final : Services {
     songs::PosixSongFs songFs;
     songs::SongManager songMgr{songFs};
     songs::TransferServer transferServer{songMgr};
+    update::CurlHttpClient httpClient{};
+    update::PosixUpdateFs updateFs;
+    update::UpdateManager updateMgr{httpClient, updateFs};
+    update::UpdateWorker updateWorker;
     ui::StatusViewData statusData{};
     ui::SettingsViewData settingsData{};
     ui::SongsViewData songsData{};
+    ui::UpdatesViewData updatesData{};
     std::string settingsBaselineSha;
     std::string userRootOverride;
     std::string nroOverride;
+    std::string selfNroPath;
+    std::string cliRestartArgs;
     install::DiscoveryConfig discoveryCfg{};
 
-    void configureOverrides(const std::string &userRoot, const std::string &nroPath) {
+    static std::string normalizeSwitchPath(const std::string &p) {
+        if (p.compare(0, 6, "sdmc:/") == 0) return p;
+        if (!p.empty() && p.front() == '/') return "sdmc:" + p;
+        return p;
+    }
+
+    void configureOverrides(const std::string &userRoot, const std::string &nroPath,
+                            const std::string &selfPath, const std::string &updateManifestUrl,
+                            const std::string &gh3ManifestUrl, const std::string &caCertPath,
+                            const std::string &restartArgs) {
         if (!userRoot.empty() && install::isValidRootPath(userRoot)) {
             userRootOverride = install::normalizeRootPath(userRoot);
             songMgr.setUserRoot(userRootOverride);
@@ -93,9 +112,34 @@ struct Switch final : Services {
         if (!nroPath.empty() && install::isSafeExecutablePath(nroPath)) {
             nroOverride = nroPath;
         }
+        std::string normSelf = normalizeSwitchPath(selfPath);
+        if (!normSelf.empty() && install::isSafeExecutablePath(normSelf)) {
+            selfNroPath = normSelf;
+        }
+        cliRestartArgs = restartArgs;
+        if (!caCertPath.empty()) {
+            httpClient.setCaBundlePath(normalizeSwitchPath(caCertPath));
+        }
+        update::UpdateConfig ucfg = updateMgr.config();
+        ucfg.selfNroPath = selfNroPath;
+        ucfg.installedLauncherVersion = update::kLauncherVersion;
+        if (!updateManifestUrl.empty()) ucfg.launcherManifestUrl = updateManifestUrl;
+        if (!gh3ManifestUrl.empty()) ucfg.gh3ManifestUrl = gh3ManifestUrl;
+        u32 hos = hosversionGet();
+        if (hos) {
+            char hbuf[32];
+            std::snprintf(hbuf, sizeof hbuf, "%u.%u.%u",
+                          static_cast<unsigned>(HOSVER_MAJOR(hos)),
+                          static_cast<unsigned>(HOSVER_MINOR(hos)),
+                          static_cast<unsigned>(HOSVER_MICRO(hos)));
+            ucfg.runningHosVersion = hbuf;
+        }
+        updateMgr.setConfig(ucfg);
+        updatesData.installedLauncherVersion = update::kLauncherVersion;
     }
 
     bool close() {
+        updateWorker.stopAndJoin();
         transferServer.stop();
         worker.stopAndJoin();
         view.close();
@@ -103,6 +147,19 @@ struct Switch final : Services {
             if (s.image)
                 return false;
         return !view.window && !view.renderer && !SDL_WasInit(0);
+    }
+
+    bool restartSelf() {
+        if (selfNroPath.empty() || !install::isSafeExecutablePath(selfNroPath) || !nextLoad()) {
+            return false;
+        }
+        if (!close()) return false;
+        std::string argLine = selfNroPath;
+        if (!cliRestartArgs.empty()) {
+            argLine += " ";
+            argLine += cliRestartArgs;
+        }
+        return R_SUCCEEDED(envSetNextLoad(selfNroPath.c_str(), argLine.c_str()));
     }
 
     bool application() const override { return appletGetAppletType() == AppletType_Application; }
@@ -190,6 +247,7 @@ struct Metrics {
     u64 discoveryUs = 0, verifyUs = 0, cancelUs = 0;
     u64 settingsLoadUs = 0, settingsApplyUs = 0, settingsRestoreUs = 0;
     u64 songScanUs = 0, songDeleteUs = 0, songTransferMs = 0;
+    u64 updateCheckMs = 0, updateDownloadMs = 0, updateInstallMs = 0;
     double cpu = -1;
 
     void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
@@ -259,6 +317,10 @@ struct Metrics {
         printf("  %s   %.2f / %.2f / %llu\n", text(Key::statSongsIo),
                songScanUs / 1e3, songDeleteUs / 1e3,
                static_cast<unsigned long long>(songTransferMs));
+        printf("  %s   %llu / %llu / %llu\n", text(Key::statUpdatesIo),
+               static_cast<unsigned long long>(updateCheckMs),
+               static_cast<unsigned long long>(updateDownloadMs),
+               static_cast<unsigned long long>(updateInstallMs));
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
                ready / 1e3);
         printf("  %s   %.2f / %.2f\n", text(Key::memory), heap / 1048576., mem / 1048576.);
@@ -307,15 +369,31 @@ int main(int argc, char **argv) {
     PadState pad;
     padInitializeDefault(&pad);
     Switch platform;
-    std::string cliUserRoot, cliNro;
+    std::string cliUserRoot, cliNro, cliSelfNro, cliUpdManifest, cliGh3Manifest, cliCaCert;
+    std::string cliRestartArgs;
+    if (argc > 0 && argv[0]) cliSelfNro = argv[0];
     for (int i = 1; i < argc; ++i) {
-        if (argv[i] && std::strncmp(argv[i], "--user-root=", 12) == 0) {
+        if (!argv[i]) continue;
+        if (std::strncmp(argv[i], "--user-root=", 12) == 0) {
             cliUserRoot = argv[i] + 12;
-        } else if (argv[i] && std::strncmp(argv[i], "--nro=", 6) == 0) {
+        } else if (std::strncmp(argv[i], "--nro=", 6) == 0) {
             cliNro = argv[i] + 6;
+        } else if (std::strncmp(argv[i], "--self-nro=", 11) == 0) {
+            cliSelfNro = argv[i] + 11;
+        } else if (std::strncmp(argv[i], "--update-manifest=", 18) == 0) {
+            cliUpdManifest = argv[i] + 18;
+        } else if (std::strncmp(argv[i], "--gh3-manifest=", 15) == 0) {
+            cliGh3Manifest = argv[i] + 15;
+        } else if (std::strncmp(argv[i], "--ca-cert=", 10) == 0) {
+            cliCaCert = argv[i] + 10;
+        } else {
+            continue;
         }
+        if (!cliRestartArgs.empty()) cliRestartArgs += " ";
+        cliRestartArgs += argv[i];
     }
-    platform.configureOverrides(cliUserRoot, cliNro);
+    platform.configureOverrides(cliUserRoot, cliNro, cliSelfNro, cliUpdManifest, cliGh3Manifest,
+                                cliCaCert, cliRestartArgs);
     Core core(platform);
     static Metrics metrics;
     ui::Navigation nav;
@@ -333,15 +411,18 @@ int main(int argc, char **argv) {
 
     auto present = [&](bool checking) {
         v.draw(nav, statusOf(core), checking, &platform.statusData, &platform.settingsData,
-               &platform.songsData);
+               &platform.songsData, &platform.updatesData);
         SDL_RenderPresent(v.renderer);
     };
 
-    // Fast startup discovery + recovery check for any interrupted settings transaction.
+    // Fast startup discovery + recovery check for any interrupted settings/update transaction.
     present(true);
     {
         u64 t0 = now();
         platform.settingsMgr.recoverIfNeeded();
+        if (!platform.selfNroPath.empty()) {
+            platform.updateMgr.recoverIfNeeded(platform.selfNroPath);
+        }
         platform.statusData.report = platform.manager.discover(platform.discoveryCfg);
         platform.statusData.hasReport = true;
         metrics.discoveryUs = now() - t0;
@@ -527,6 +608,52 @@ int main(int argc, char **argv) {
             }
         }
 
+        // Poll background Update Manager worker (non-blocking)
+        if (platform.updatesData.busy) {
+            platform.updatesData.progress = platform.updateWorker.progress();
+            if (platform.updateWorker.hasFinished()) {
+                if (platform.updateWorker.job() == update::UpdateWorker::JobKind::Check) {
+                    update::CheckReport cr;
+                    if (platform.updateWorker.takeCheckResult(cr)) {
+                        metrics.updateCheckMs = cr.checkDurationMs;
+                        platform.updatesData.report = std::move(cr);
+                        platform.updatesData.hasCheck = true;
+                        platform.updatesData.hasMessage = true;
+                        bool anyErr =
+                            platform.updatesData.report.launcher.status ==
+                                update::UpdateStatus::UnableToCheck ||
+                            platform.updatesData.report.launcher.status ==
+                                update::UpdateStatus::IncompatibleUpdate;
+                        platform.updatesData.messageIsError = anyErr;
+                        platform.updatesData.messageIsOk = !anyErr;
+                        platform.updatesData.messageText =
+                            platform.updatesData.report.launcher.statusDetail;
+                    }
+                } else if (platform.updateWorker.job() == update::UpdateWorker::JobKind::Install) {
+                    update::InstallResult ir;
+                    if (platform.updateWorker.takeInstallResult(ir)) {
+                        metrics.updateDownloadMs = ir.downloadMs;
+                        metrics.updateInstallMs = ir.verifyMs + ir.installMs;
+                        platform.updatesData.lastInstall = ir;
+                        platform.updatesData.restartReady = ir.ok && ir.restartReady;
+                        platform.updatesData.hasMessage = true;
+                        platform.updatesData.messageIsError =
+                            !ir.ok && ir.error != update::UpdateError::Cancelled;
+                        platform.updatesData.messageIsOk = ir.ok;
+                        platform.updatesData.messageText =
+                            ir.detail.empty() ? update::UpdateManager::errorLabel(ir.error)
+                                              : ir.detail;
+                        if (platform.updatesData.restartReady) {
+                            nav.updatesAction = 1; // Focus Restart button
+                        }
+                    }
+                }
+                platform.updatesData.busy = false;
+                platform.updatesData.checking = false;
+                platform.updatesData.installing = false;
+            }
+        }
+
         padUpdate(&pad);
         auto b = padGetButtons(&pad);
         auto stick = padGetStickPos(&pad, 0);
@@ -537,17 +664,22 @@ int main(int argc, char **argv) {
         int oldSAct = nav.settingsAction;
         int oldSong = nav.songIndex;
         int oldSongAct = nav.songsAction;
+        int oldUpdAct = nav.updatesAction;
         auto action = nav.step(
             {padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
              bool(b & HidNpadButton_Left), bool(b & HidNpadButton_Right),
              bool(b & HidNpadButton_A), bool(b & HidNpadButton_B), bool(b & HidNpadButton_Plus),
              bool(b & HidNpadButton_X), bool(b & HidNpadButton_Y), stick.y, stick.x},
             before / 1000, platform.statusData.verifying,
-            int(platform.songsData.library.songs.size()));
+            int(platform.songsData.library.songs.size()), platform.updatesData.busy,
+            platform.updatesData.restartReady);
 
         if (!nav.connected && platform.transferServer.isRunning()) {
             platform.transferServer.stop();
             platform.songsData.transfer = platform.transferServer.status();
+        }
+        if (!nav.connected && platform.updatesData.busy) {
+            platform.updateWorker.requestCancel();
         }
         if (!nav.connected && preLaunchPending) {
             cancelVerification();
@@ -557,12 +689,14 @@ int main(int argc, char **argv) {
         }
 
         if (action == ui::Intent::exit) {
+            platform.updateWorker.stopAndJoin();
             platform.transferServer.stop();
             cancelVerification();
             core.handle(Action::quit);
             break;
         }
         if (action == ui::Intent::stats) {
+            platform.updateWorker.stopAndJoin();
             platform.transferServer.stop();
             cancelVerification();
             metrics.display(pad, platform, false);
@@ -703,7 +837,60 @@ int main(int argc, char **argv) {
                 sd.messageIsOk = false;
                 sd.messageKey = mapSettingsErrorKey(res.error);
             }
+        } else if (action == ui::Intent::openUpdates) {
+            if (!platform.updatesData.busy) {
+                platform.updatesData.hasMessage = false;
+                platform.updatesData.messageIsError = false;
+                platform.updatesData.messageIsOk = false;
+                platform.updatesData.messageText.clear();
+            }
+        } else if (action == ui::Intent::updatesCheck) {
+            if (!platform.updatesData.busy) {
+                platform.updatesData.busy = true;
+                platform.updatesData.checking = true;
+                platform.updatesData.installing = false;
+                platform.updatesData.hasMessage = false;
+                platform.updatesData.messageIsError = false;
+                platform.updatesData.messageIsOk = false;
+                platform.updatesData.messageText.clear();
+                platform.updateWorker.startCheck(platform.updateMgr, platform.statusData.report);
+            }
+        } else if (action == ui::Intent::updatesInstall) {
+            if (!platform.updatesData.busy && platform.updatesData.hasCheck &&
+                platform.updatesData.report.launcher.directInstallSupported &&
+                platform.updatesData.report.launcher.status ==
+                    update::UpdateStatus::UpdateAvailable) {
+                platform.updatesData.busy = true;
+                platform.updatesData.checking = false;
+                platform.updatesData.installing = true;
+                platform.updatesData.hasMessage = false;
+                platform.updatesData.messageIsError = false;
+                platform.updatesData.messageIsOk = false;
+                platform.updatesData.messageText.clear();
+                platform.updateWorker.startInstall(platform.updateMgr,
+                                                   platform.updatesData.report.launcher);
+            } else if (!platform.updatesData.busy) {
+                platform.updatesData.hasMessage = true;
+                platform.updatesData.messageIsError = false;
+                platform.updatesData.messageIsOk = false;
+                platform.updatesData.messageText = app::text(Key::updNoInstall);
+            }
+        } else if (action == ui::Intent::updatesCancel) {
+            if (platform.updatesData.busy) {
+                platform.updateWorker.requestCancel();
+            }
+        } else if (action == ui::Intent::updatesRestart) {
+            if (!platform.updatesData.busy && platform.updatesData.restartReady) {
+                if (platform.restartSelf()) {
+                    return 0;
+                }
+                platform.updatesData.hasMessage = true;
+                platform.updatesData.messageIsError = true;
+                platform.updatesData.messageIsOk = false;
+                platform.updatesData.messageText = app::text(Key::failed);
+            }
         } else if (action == ui::Intent::launch) {
+            platform.updateWorker.stopAndJoin();
             platform.transferServer.stop();
             auto st = statusOf(core);
             bool launchEligible = (st == Key::ready || st == Key::checking);
@@ -722,11 +909,13 @@ int main(int argc, char **argv) {
             metrics.ready = end - start;
         bool moved = (oldSel != nav.selected || oldAct != nav.statusAction ||
                       oldSRow != nav.settingsRow || oldSAct != nav.settingsAction ||
-                      oldSong != nav.songIndex || oldSongAct != nav.songsAction);
+                      oldSong != nav.songIndex || oldSongAct != nav.songsAction ||
+                      oldUpdAct != nav.updatesAction);
         metrics.frame(end,
                       nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
                       moved ? before : 0,
-                      platform.statusData.verifying || platform.transferServer.isRunning());
+                      platform.statusData.verifying || platform.transferServer.isRunning() ||
+                          platform.updatesData.busy);
     }
     return platform.close() ? 0 : 1;
 }

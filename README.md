@@ -2,12 +2,13 @@
 
 English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437,
 Candidate A+B (`0.5.0-p42-candidate`), and the tested Multi5 revision. See
-[Phase 5](docs/PHASE_5.md), [Phase 4.2](docs/PHASE_4_2.md),
-[Phase 4](docs/PHASE_4.md), [Phase 3](docs/PHASE_3.md),
-[Phase 2](docs/PHASE_2.md), and the independent
+[Phase 6](docs/PHASE_6.md), [Phase 5](docs/PHASE_5.md),
+[Phase 4.2](docs/PHASE_4_2.md), [Phase 4](docs/PHASE_4.md),
+[Phase 3](docs/PHASE_3.md), [Phase 2](docs/PHASE_2.md), and the independent
 [save-language compatibility report](docs/SAVE_LANGUAGE_COMPATIBILITY.md).
 The game, installer, reference image, private UI art and telemetry are excluded
-from Git. This repository has no internet update or download feature.
+from Git. Update Manager queries trusted HTTPS manifests on demand (strict TLS
+validation enabled) for launcher self-updates and GH3-NS version checks.
 
 ## Run
 
@@ -33,6 +34,13 @@ releases held controls.
   starts a local LAN HTTP server protected by a temporary 6-digit session
   code so converted `.zip` song packages can be uploaded from a browser and
   validated before atomic installation; exiting stops the server immediately.
+* Inside Updates, Left/Right selects Check for Updates (or Cancel while
+  running), Download & Install (switches to Restart Launcher after verified
+  installation), or Back. Launcher updates stream over strict HTTPS with
+  SHA-256, NRO/NACP product validation, a verified `.nro.bak` backup, automatic
+  rollback on failure, and `NextLoad` self-restart. GH3-NS automatic NRO
+  downloads remain blocked (`public_binaries_authorized: false`); Updates shows
+  installed/latest GH3-NS versions and links to the official installer.
 * B returns to the previous view/main menu without auto-saving. X refreshes.
 * Y ends the graphics session and shows diagnostics. Plus exits.
 * Reconnect a missing controller and release buttons to resume safely.
@@ -49,7 +57,8 @@ catalog synchronized. Never modifies saves or achievements.
 
 ## Build and test
 
-Host core tests need Python 3.9+, CMake 3.20+ and C++17. No private files required.
+Host core tests need Python 3.9+, CMake 3.20+, C++17, zlib and libcurl. No
+private files required.
 
 ```sh
 cmake -S . -B build/host -DSANITIZE=ON
@@ -58,7 +67,7 @@ ctest --test-dir build/host --output-on-failure
 ```
 
 For the NRO set DEVKITPRO and use the [tested versions](THIRD_PARTY.md).
-Install Switch SDL2, Mesa, libdrm_nouveau and zlib portlibs. Set PORT to
+Install Switch SDL2, Mesa, libdrm_nouveau, libcurl and zlib portlibs. Set PORT to
 a private extracted Switch portlibs directory if needed. The Makefile
 checks the SDK first and then build/deps/opt/devkitpro/portlibs/switch.
 Supply the original UI pack in ~/Downloads/gh3_ns_launcher_assets or set
@@ -78,9 +87,9 @@ Embedded labels and the ASCII glyph atlas are built from resources/i18n/en.json.
 Keep catalog keys in sync and verify glyph coverage and layout before adding
 another language. No runtime font or JSON library is required.
 
-Optional host preview needs pkg-config, SDL2 and zlib. It renders 21 BMPs
-under build/uihost/art, including all selections, Installation Status,
-Settings states, panels and a failure.
+Optional host preview needs pkg-config, SDL2, libcurl and zlib. It renders
+BMPs under build/uihost/art, including all selections, Installation Status,
+Settings states, Custom Songs, Updates, panels and a failure.
 
 ```sh
 cmake -S . -B build/uihost -DPREVIEW=ON -DSANITIZE=ON \

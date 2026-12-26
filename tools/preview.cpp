@@ -172,6 +172,49 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/24_songs_transfer.bmp").c_str()))
         return 3;
 
+    // Phase 6 Updates Manager previews (Update Available, Downloading, Restart Ready)
+    ui::UpdatesViewData updData;
+    updData.hasCheck = true;
+    updData.report.checked = true;
+    updData.report.gh3.installedVersion = "0.5.0-69d4437";
+    updData.report.gh3.latestVersion = "0.5.0-69d4437";
+    updData.report.gh3.status = update::UpdateStatus::UpToDate;
+    updData.report.gh3.releaseNotes = "Joy-Con motion opt-in and stock Switch defaults (2026.12.21.1)";
+    updData.report.gh3.installerUrl = update::kOfficialInstallerUrl;
+    updData.report.gh3.requiresInstaller = true;
+    updData.report.launcher.installedVersion = "0.4.0";
+    updData.report.launcher.latestVersion = "0.5.0";
+    updData.report.launcher.status = update::UpdateStatus::UpdateAvailable;
+    updData.report.launcher.directInstallSupported = true;
+    updData.report.launcher.releaseNotes = "Phase 6 Update Manager with HTTPS self-update.";
+    updData.report.launcher.statusDetail = "Ready to download & install";
+
+    nav.selected = 4;
+    nav.detail = true;
+    nav.updatesAction = 1;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData, &updData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/25_updates_available.bmp").c_str()))
+        return 3;
+
+    updData.busy = true;
+    updData.installing = true;
+    updData.progress = {update::InstallPhase::Downloading, 4657180, 9314360};
+    nav.updatesAction = 0;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData, &updData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/26_updates_downloading.bmp").c_str()))
+        return 3;
+
+    updData.busy = false;
+    updData.installing = false;
+    updData.restartReady = true;
+    nav.updatesAction = 1;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData, &updData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/27_updates_restart.bmp").c_str()))
+        return 3;
+
     v.close();
     SDL_FreeSurface(surface);
 }

@@ -33,7 +33,12 @@ setErrConflict setErrRecovery setRecoveredOk statSettingsIo
 songEmpty songCount songDetails songTransfer songDelete songCancel songConfirmDel
 songDelTitle songDelWarn songDelOk songDelErr songNoSelect songServerOn
 songServerOff songServerBusy songUrlLabel songCodeLabel songProgLabel songStopBtn
-songHintNav songTransferNote songServerErr statSongsIo""".split()
+songHintNav songTransferNote songServerErr statSongsIo
+updTitle updCheck updInstall updRestart updCancel updGh3Header updLauncherHeader
+updInstalled updLatest updStatus updNotes updInstallerReq updChecking
+updDownloading updVerifying updInstalling updReadyRestart updIdleHint
+updNoInstall updUpToDate updAvailable updUnknownVer updUnableCheck
+updUnavailable updIncompatible updCancelled statUpdatesIo""".split()
 
 KEYS = SPRITE_KEYS + EXTRA_KEYS
 

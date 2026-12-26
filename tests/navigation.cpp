@@ -177,7 +177,31 @@ int main() {
     n.step({}, 1175);
     check(n.step(a, 1180, false, 3) == Intent::none && !n.detail);
 
+    // Phase 6: Updates modal navigation (Check/Cancel, Download&Install/Restart, Back)
+    n.step({}, 1182);
+    n.selected = 4;
+    check(n.step(a, 1185, false, 0, false, false) == Intent::openUpdates && n.detail &&
+          n.updatesAction == 0);
+    n.step({}, 1188);
+    check(n.step(a, 1190, false, 0, false, false) == Intent::updatesCheck);
+    n.step({}, 1192);
+    check(n.step(a, 1194, false, 0, true, false) == Intent::updatesCancel);
+    n.step({}, 1196);
+    check(n.step(back, 1198, false, 0, true, false) == Intent::updatesCancel && n.detail);
+    n.step({}, 1200);
+    n.step(right, 1202, false, 0, false, false);
+    check(n.updatesAction == 1);
+    n.step({}, 1204);
+    check(n.step(a, 1206, false, 0, false, false) == Intent::updatesInstall);
+    n.step({}, 1208);
+    check(n.step(a, 1210, false, 0, false, true) == Intent::updatesRestart);
+    n.step({}, 1212);
+    n.step(right, 1214, false, 0, false, false);
+    check(n.updatesAction == 2);
+    n.step({}, 1216);
+    check(n.step(a, 1218, false, 0, false, false) == Intent::none && !n.detail);
+
     Input plus;
     plus.quit = true;
-    check(n.step(plus, 1200) == Intent::exit);
+    check(n.step(plus, 1225) == Intent::exit);
 }
