@@ -1,8 +1,9 @@
 # GH3-NS Launcher
 
 English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437,
-Candidate A+B (`0.5.0-p42-candidate`), and the tested Multi5 revision. See
-[Phase 6](docs/PHASE_6.md), [Phase 5](docs/PHASE_5.md),
+Candidate A+B (`0.5.0-p42-candidate`), Phase 7 Achievements (`0.5.0-p7-achievements`),
+and the tested Multi5 revision. See
+[Phase 7](docs/PHASE_7.md), [Phase 6](docs/PHASE_6.md), [Phase 5](docs/PHASE_5.md),
 [Phase 4.2](docs/PHASE_4_2.md), [Phase 4](docs/PHASE_4.md),
 [Phase 3](docs/PHASE_3.md), [Phase 2](docs/PHASE_2.md), and the independent
 [save-language compatibility report](docs/SAVE_LANGUAGE_COMPATIBILITY.md).
@@ -41,6 +42,11 @@ releases held controls.
   rollback on failure, and `NextLoad` self-restart. GH3-NS automatic NRO
   downloads remain blocked (`public_binaries_authorized: false`); Updates shows
   installed/latest GH3-NS versions and links to the official installer.
+* Inside Achievements, Up/Down browses original Guitar Hero III achievements
+  read strictly read-only from `<user_data_root>/achievements/names.toml`
+  (exported standalone by GH3-NS) and ReXGlue's `415607F7.toml`, showing
+  progress, Gamerscore, unlock dates, descriptions, secret-achievement masking
+  while locked, and All / Unlocked / Locked filters (Left/Right).
 * B returns to the previous view/main menu without auto-saving. X refreshes.
 * Y ends the graphics session and shows diagnostics. Plus exits.
 * Reconnect a missing controller and release buttons to resume safely.

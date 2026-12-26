@@ -215,6 +215,58 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/27_updates_restart.bmp").c_str()))
         return 3;
 
+    // Phase 7 Achievements Viewer preview
+    ui::AchievementsViewData achData;
+    achData.loaded = true;
+    achData.report.state = achievements::AchievementsState::Ready;
+    achData.report.metadataPresent = achData.report.metadataValid = true;
+    achData.report.progressFilePresent = achData.report.progressValid = true;
+    achData.report.totalCount = 59;
+    achData.report.unlockedCount = 3;
+    achData.report.lockedCount = 56;
+    achData.report.progressPercent = 5;
+    achData.report.earnedGamerscore = 25;
+    achData.report.totalGamerscore = 1000;
+    auto pushAch = [&](uint32_t id, uint32_t gs, uint32_t fl, bool unl, const char *dt,
+                       const char *lbl, const char *desc, const char *lck) {
+        achievements::AchievementItem a;
+        a.id = id;
+        a.gamerscore = gs;
+        a.flags = fl;
+        a.hasFlags = true;
+        a.isSecret = (fl & 0x08u) == 0u;
+        a.unlocked = unl;
+        a.unlockedDate = dt;
+        a.label = lbl;
+        a.description = desc;
+        a.lockedDescription = lck;
+        achData.report.items.push_back(std::move(a));
+    };
+    pushAch(46, 10, 9, true, "2026-12-08", "Perfectionist", "100% a song", "100% a song");
+    pushAch(36, 10, 9, true, "2026-12-08", "Silver Streaker",
+            "Earn a 250 note streak in Career or Quick Play", "");
+    pushAch(35, 5, 9, true, "2026-01-05", "Bronze Streaker",
+            "Earn a 100 note Streak in Career or Quick Play", "");
+    pushAch(6, 30, 9, false, "", "Enlightened Guitarist", "Gold Stars 20 songs on Expert",
+            "Gold Star 20 songs on Expert");
+    pushAch(53, 5, 1, false, "", "Blowin' It", "Fail any song 10 times", "");
+    achData.filteredIndices = {0, 1, 2, 3, 4};
+
+    nav.selected = 5;
+    nav.detail = true;
+    nav.achFilter = 0;
+    nav.achIndex = 0;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData, &updData, &achData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/28_achievements_viewer.bmp").c_str()))
+        return 3;
+
+    nav.achIndex = 4; // Secret achievement selected while locked!
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData, &updData, &achData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/29_achievements_secret_locked.bmp").c_str()))
+        return 3;
+
     v.close();
     SDL_FreeSurface(surface);
 }

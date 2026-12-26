@@ -1,3 +1,4 @@
+#include "achievements/manager.hpp"
 #include "app/core.hpp"
 #include "install/manager.hpp"
 #include "install/worker.hpp"
@@ -84,10 +85,12 @@ struct Switch final : Services {
     update::PosixUpdateFs updateFs;
     update::UpdateManager updateMgr{httpClient, updateFs};
     update::UpdateWorker updateWorker;
+    achievements::AchievementsManager achMgr{fs};
     ui::StatusViewData statusData{};
     ui::SettingsViewData settingsData{};
     ui::SongsViewData songsData{};
     ui::UpdatesViewData updatesData{};
+    ui::AchievementsViewData achData{};
     std::string settingsBaselineSha;
     std::string userRootOverride;
     std::string nroOverride;
@@ -108,6 +111,7 @@ struct Switch final : Services {
         if (!userRoot.empty() && install::isValidRootPath(userRoot)) {
             userRootOverride = install::normalizeRootPath(userRoot);
             songMgr.setUserRoot(userRootOverride);
+            achMgr.setUserRoot(userRootOverride);
         }
         if (!nroPath.empty() && install::isSafeExecutablePath(nroPath)) {
             nroOverride = nroPath;
@@ -248,6 +252,7 @@ struct Metrics {
     u64 settingsLoadUs = 0, settingsApplyUs = 0, settingsRestoreUs = 0;
     u64 songScanUs = 0, songDeleteUs = 0, songTransferMs = 0;
     u64 updateCheckMs = 0, updateDownloadMs = 0, updateInstallMs = 0;
+    u64 achScanUs = 0;
     double cpu = -1;
 
     void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
@@ -321,6 +326,7 @@ struct Metrics {
                static_cast<unsigned long long>(updateCheckMs),
                static_cast<unsigned long long>(updateDownloadMs),
                static_cast<unsigned long long>(updateInstallMs));
+        printf("  %s   %.2f\n", text(Key::statAchIo), achScanUs / 1e3);
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
                ready / 1e3);
         printf("  %s   %.2f / %.2f\n", text(Key::memory), heap / 1048576., mem / 1048576.);
@@ -411,7 +417,7 @@ int main(int argc, char **argv) {
 
     auto present = [&](bool checking) {
         v.draw(nav, statusOf(core), checking, &platform.statusData, &platform.settingsData,
-               &platform.songsData, &platform.updatesData);
+               &platform.songsData, &platform.updatesData, &platform.achData);
         SDL_RenderPresent(v.renderer);
     };
 
@@ -459,6 +465,29 @@ int main(int argc, char **argv) {
             platform.statusData.report.customSongPackages =
                 static_cast<unsigned>(platform.songsData.library.songs.size());
         }
+    };
+
+    auto rebuildAchFilter = [&]() {
+        auto mode = static_cast<achievements::FilterMode>(std::clamp(nav.achFilter, 0, 2));
+        platform.achData.filteredIndices =
+            achievements::AchievementsManager::filterIndices(platform.achData.report, mode);
+        if (platform.achData.filteredIndices.empty()) {
+            nav.achIndex = 0;
+        } else if (nav.achIndex >= int(platform.achData.filteredIndices.size())) {
+            nav.achIndex = int(platform.achData.filteredIndices.size()) - 1;
+        }
+    };
+
+    auto loadAchievementsState = [&]() {
+        if (platform.userRootOverride.empty() && platform.statusData.hasReport &&
+            !platform.statusData.report.userRootPath.empty()) {
+            platform.achMgr.setUserRoot(platform.statusData.report.userRootPath);
+        }
+        u64 t0 = now();
+        platform.achData.report = platform.achMgr.load();
+        metrics.achScanUs = now() - t0;
+        platform.achData.loaded = true;
+        rebuildAchFilter();
     };
 
     auto loadSettingsState = [&]() {
@@ -665,6 +694,8 @@ int main(int argc, char **argv) {
         int oldSong = nav.songIndex;
         int oldSongAct = nav.songsAction;
         int oldUpdAct = nav.updatesAction;
+        int oldAchIdx = nav.achIndex;
+        int oldAchFlt = nav.achFilter;
         auto action = nav.step(
             {padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
              bool(b & HidNpadButton_Left), bool(b & HidNpadButton_Right),
@@ -672,7 +703,7 @@ int main(int argc, char **argv) {
              bool(b & HidNpadButton_X), bool(b & HidNpadButton_Y), stick.y, stick.x},
             before / 1000, platform.statusData.verifying,
             int(platform.songsData.library.songs.size()), platform.updatesData.busy,
-            platform.updatesData.restartReady);
+            platform.updatesData.restartReady, int(platform.achData.filteredIndices.size()));
 
         if (!nav.connected && platform.transferServer.isRunning()) {
             platform.transferServer.stop();
@@ -710,6 +741,7 @@ int main(int argc, char **argv) {
             startAsyncRefresh();
             if (nav.detail && nav.selected == 2) loadSettingsState();
             if (nav.detail && nav.selected == 3) refreshSongsLibrary(false);
+            if (nav.detail && nav.selected == 5) loadAchievementsState();
         } else if (action == ui::Intent::openSettings) {
             loadSettingsState();
         } else if (action == ui::Intent::openSongs || action == ui::Intent::songsRefresh) {
@@ -889,6 +921,11 @@ int main(int argc, char **argv) {
                 platform.updatesData.messageIsOk = false;
                 platform.updatesData.messageText = app::text(Key::failed);
             }
+        } else if (action == ui::Intent::openAchievements ||
+                   action == ui::Intent::achievementsRefresh) {
+            loadAchievementsState();
+        } else if (action == ui::Intent::achievementsFilter) {
+            rebuildAchFilter();
         } else if (action == ui::Intent::launch) {
             platform.updateWorker.stopAndJoin();
             platform.transferServer.stop();
@@ -910,7 +947,8 @@ int main(int argc, char **argv) {
         bool moved = (oldSel != nav.selected || oldAct != nav.statusAction ||
                       oldSRow != nav.settingsRow || oldSAct != nav.settingsAction ||
                       oldSong != nav.songIndex || oldSongAct != nav.songsAction ||
-                      oldUpdAct != nav.updatesAction);
+                      oldUpdAct != nav.updatesAction || oldAchIdx != nav.achIndex ||
+                      oldAchFlt != nav.achFilter);
         metrics.frame(end,
                       nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
                       moved ? before : 0,

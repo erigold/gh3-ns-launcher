@@ -196,12 +196,32 @@ int main() {
     n.step({}, 1208);
     check(n.step(a, 1210, false, 0, false, true) == Intent::updatesRestart);
     n.step({}, 1212);
+    // Back action (2) exits Updates modal
     n.step(right, 1214, false, 0, false, false);
     check(n.updatesAction == 2);
     n.step({}, 1216);
     check(n.step(a, 1218, false, 0, false, false) == Intent::none && !n.detail);
 
+    // Phase 7: Achievements Viewer navigation (Up/Down browse, Left/Right filter, X refresh, B back)
+    n.step({}, 1220);
+    n.selected = 5;
+    check(n.step(a, 1222, false, 0, false, false, 5) == Intent::openAchievements && n.detail &&
+          n.achFilter == 0 && n.achIndex == 0);
+    n.step({}, 1224);
+    n.step(downOnly, 1226, false, 0, false, false, 5);
+    check(n.achIndex == 1);
+    n.step({}, 1228);
+    check(n.step(right, 1230, false, 0, false, false, 5) == Intent::achievementsFilter &&
+          n.achFilter == 1 && n.achIndex == 0);
+    n.step({}, 1232);
+    check(n.step(right, 1234, false, 0, false, false, 5) == Intent::achievementsFilter &&
+          n.achFilter == 2 && n.achIndex == 0);
+    n.step({}, 1236);
+    check(n.step(x, 1238, false, 0, false, false, 5) == Intent::achievementsRefresh);
+    n.step({}, 1240);
+    check(n.step(back, 1242, false, 0, false, false, 5) == Intent::none && !n.detail);
+
     Input plus;
     plus.quit = true;
-    check(n.step(plus, 1225) == Intent::exit);
+    check(n.step(plus, 1250) == Intent::exit);
 }

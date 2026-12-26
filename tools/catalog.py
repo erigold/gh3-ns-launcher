@@ -38,7 +38,10 @@ updTitle updCheck updInstall updRestart updCancel updGh3Header updLauncherHeader
 updInstalled updLatest updStatus updNotes updInstallerReq updChecking
 updDownloading updVerifying updInstalling updReadyRestart updIdleHint
 updNoInstall updUpToDate updAvailable updUnknownVer updUnableCheck
-updUnavailable updIncompatible updCancelled statUpdatesIo""".split()
+updUnavailable updIncompatible updCancelled statUpdatesIo
+achTitle achFilterAll achFilterUnlocked achFilterLocked achLocked achUnlocked
+achNoData achEmptyFilter achHintNav achReadOnly achProgressUnknown
+statAchIo""".split()
 
 KEYS = SPRITE_KEYS + EXTRA_KEYS
 

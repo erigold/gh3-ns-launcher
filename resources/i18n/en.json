@@ -239,5 +239,17 @@
   "updUnavailable": "Update unavailable",
   "updIncompatible": "Incompatible update",
   "updCancelled": "Update operation cancelled.",
-  "statUpdatesIo": "Update check / download / install (ms)"
+  "statUpdatesIo": "Update check / download / install (ms)",
+  "achTitle": "Achievements",
+  "achFilterAll": "All",
+  "achFilterUnlocked": "Unlocked",
+  "achFilterLocked": "Locked",
+  "achLocked": "Locked",
+  "achUnlocked": "Unlocked",
+  "achNoData": "No achievements to display.",
+  "achEmptyFilter": "No achievements match this filter.",
+  "achHintNav": "Up/Down: Browse  |  Left/Right: Filter  |  X: Refresh  |  B: Back",
+  "achReadOnly": "Read-only viewer (progress managed by GH3-NS / rexglue)",
+  "achProgressUnknown": "Progress unknown (invalid TOML)",
+  "statAchIo": "Achievements scan (ms)"
 }

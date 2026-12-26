@@ -926,9 +926,160 @@ void View::drawUpdatesModal(const Navigation &nav, const UpdatesViewData &data) 
     }
 }
 
+void View::drawAchievementsModal(const Navigation &nav, const AchievementsViewData &data) {
+    put(A::panel, 118, 34, 1044, 594, -0.5);
+    put(A::tape, 96, 12);
+    put(A::tape, 1072, 534);
+
+    const auto &rep = data.report;
+    label(K::achTitle, 236, 126, 300, ink, 38);
+
+    // Header badge + summary stats
+    using AS = achievements::AchievementsState;
+    A hdrBadge = (rep.state == AS::Ready)
+                     ? A::ready_green
+                     : ((rep.state == AS::MetadataMissing) ? A::update_yellow : A::error_red);
+    int hdrCol = (rep.state == AS::Ready)
+                     ? green
+                     : ((rep.state == AS::MetadataMissing) ? amber : red);
+    std::string summary;
+    if (rep.progressUnknown) {
+        summary = app::text(K::achProgressUnknown);
+    } else if (rep.state == AS::Ready) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%u / %u (%u%%)  |  %uG / %uG", rep.unlockedCount,
+                      rep.totalCount, rep.progressPercent, rep.earnedGamerscore,
+                      rep.totalGamerscore);
+        summary = buf;
+    } else if (rep.state == AS::MetadataMissing) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%u unlocked (no names.toml)", rep.unlockedCount);
+        summary = buf;
+    } else {
+        summary = achievements::AchievementsManager::stateLabel(rep.state);
+    }
+    put(hdrBadge, 514, 112, 26, 26);
+    drawText(summary, 548, 113, 444, hdrCol, 0.88f);
+    put(A::rule, 236, 150, 756, 7);
+
+    // Compact progress bar (when metadata & progress valid)
+    unsigned barPct = (rep.state == AS::Ready && !rep.progressUnknown) ? rep.progressPercent : 0u;
+    SDL_Rect track{236, 162, 756, 12};
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 40);
+    SDL_RenderFillRect(renderer, &track);
+    SDL_SetRenderDrawColor(renderer, 33, 29, 25, 140);
+    SDL_RenderDrawRect(renderer, &track);
+    int fillW = int((752u * barPct) / 100u);
+    if (fillW > 0) {
+        SDL_Rect fill{238, 164, fillW, 8};
+        SDL_SetRenderDrawColor(renderer, 36, 107, 53, 235);
+        SDL_RenderFillRect(renderer, &fill);
+    }
+
+    // 3 Filter tabs: All / Unlocked / Locked
+    std::string tabAll = std::string(app::text(K::achFilterAll)) + " (" +
+                         std::to_string(rep.items.size()) + ")";
+    std::string tabUnl = std::string(app::text(K::achFilterUnlocked)) + " (" +
+                         std::to_string(rep.unlockedCount) + ")";
+    std::string tabLck = std::string(app::text(K::achFilterLocked)) + " (" +
+                         std::to_string(rep.lockedCount) + ")";
+    const std::string tabs[3] = {tabAll, tabUnl, tabLck};
+    const int tabX[3] = {236, 492, 748};
+    const int tabW[3] = {244, 244, 244};
+    for (int i = 0; i < 3; ++i) {
+        bool active = (nav.achFilter == i);
+        if (active) {
+            put(A::selected, tabX[i], 180, tabW[i], 36, -0.3);
+        } else {
+            SDL_Rect box{tabX[i], 182, tabW[i], 32};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 18);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 120);
+            SDL_RenderDrawRect(renderer, &box);
+        }
+        int tw = measureText(tabs[i], 0.84f);
+        int tx = tabX[i] + std::max(8, (tabW[i] - tw) / 2);
+        drawText(tabs[i], tx, 187, tabW[i] - 16, active ? paper : ink, 0.84f);
+    }
+
+    // Scrollable 6-row achievement list
+    const size_t n = data.filteredIndices.size();
+    constexpr int kRows = 6;
+    if (n == 0) {
+        const char *emptyMsg = rep.items.empty()
+                                   ? (rep.detail.empty() ? app::text(K::achNoData)
+                                                         : rep.detail.c_str())
+                                   : app::text(K::achEmptyFilter);
+        drawText(emptyMsg, 244, 286, 740,
+                 (rep.state == AS::MetadataInvalid || rep.state == AS::ProgressInvalid ||
+                  rep.state == AS::InstallNotFound)
+                     ? red
+                     : amber,
+                 0.94f);
+    } else {
+        int sel = std::clamp(nav.achIndex, 0, int(n) - 1);
+        int top = std::max(0, std::min(sel - 2, int(n) - kRows));
+        int y = 224;
+        for (int row = 0; row < kRows && top + row < int(n); ++row) {
+            int idx = top + row;
+            const auto &a = rep.items[data.filteredIndices[size_t(idx)]];
+            bool active = (idx == sel);
+            if (active) {
+                put(A::selected, 234, y - 2, 758, 34, -0.2);
+                put(A::pick, 208, y + 3, 24, 24, 8);
+            } else {
+                SDL_Rect box{236, y, 756, 30};
+                SDL_SetRenderDrawColor(renderer, 33, 29, 25, (row & 1) ? 12 : 22);
+                SDL_RenderFillRect(renderer, &box);
+            }
+            // Existing generic badge icon for Unlocked vs Locked
+            put(a.unlocked ? A::ready_green : A::update_yellow, 244, y + 6, 18, 18);
+
+            drawText(a.displayLabel(), 270, y + 4, 410, active ? paper : (a.unlocked ? ink : amber),
+                     0.82f);
+
+            std::string gsStr = a.unknownMetadata ? "-" : (std::to_string(a.gamerscore) + "G");
+            drawText(gsStr, 690, y + 4, 68, active ? paper : red, 0.80f);
+
+            std::string stStr =
+                a.unlocked
+                    ? (a.unlockedDate.empty() ? std::string(app::text(K::achUnlocked))
+                                              : (std::string(app::text(K::achUnlocked)) + " " +
+                                                 a.unlockedDate))
+                    : std::string(app::text(K::achLocked));
+            drawText(stStr, 764, y + 4, 220,
+                     active ? paper : (a.unlocked ? green : ink), 0.78f);
+            y += 34;
+        }
+    }
+
+    put(A::rule, 236, 430, 756, 5);
+
+    // Selected achievement details strip (bottom)
+    if (n > 0) {
+        int sel = std::clamp(nav.achIndex, 0, int(n) - 1);
+        const auto &cur = rep.items[data.filteredIndices[size_t(sel)]];
+        drawText(cur.displayDescription(), 240, 442, 748, ink, 0.84f);
+
+        char meta[180];
+        std::string dateInfo =
+            cur.unlocked ? (cur.unlockedDate.empty() ? "Unlocked (date unknown)"
+                                                     : ("Unlocked " + cur.unlockedDate))
+                         : "Locked";
+        std::snprintf(meta, sizeof meta, "ID: %u  |  %uG  |  %s%s", cur.id, cur.gamerscore,
+                      dateInfo.c_str(),
+                      (cur.isSecret && !cur.unlocked) ? "  |  Secret" : "");
+        drawText(meta, 240, 470, 748, cur.unlocked ? green : red, 0.80f);
+    } else if (!rep.detail.empty()) {
+        drawText(rep.detail, 240, 446, 748, hdrCol, 0.84f);
+    }
+
+    drawText(app::text(K::achHintNav), 240, 500, 748, ink, 0.78f);
+}
+
 void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData,
                 const SettingsViewData *settingsData, const SongsViewData *songsData,
-                const UpdatesViewData *updatesData) {
+                const UpdatesViewData *updatesData, const AchievementsViewData *achData) {
     SDL_SetRenderDrawColor(renderer, 22, 21, 20, 255);
     SDL_RenderClear(renderer);
     put(A::bg, 0, 0);
@@ -956,7 +1107,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
     bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
-    bool soon = nav.selected >= 5 && nav.selected <= 6;
+    bool soon = (nav.selected == 6);
 
     A badge = soon         ? A::update_yellow
               : verifying  ? A::update_yellow
@@ -1024,7 +1175,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     };
     bool canLaunch = (valid || unverified);
     if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 ||
-        nav.selected == 2 || nav.selected == 3 || nav.selected == 4)
+        nav.selected == 2 || nav.selected == 3 || nav.selected == 4 || nav.selected == 5)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
              401, 131);
     hint(A::button_b, K::back, 589, 100);
@@ -1049,6 +1200,10 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         }
         if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 4 && updatesData) {
             drawUpdatesModal(nav, *updatesData);
+            return;
+        }
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 5 && achData) {
+            drawAchievementsModal(nav, *achData);
             return;
         }
         put(A::panel, 284, 83, 712, 488, -1);

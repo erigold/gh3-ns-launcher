@@ -1,4 +1,5 @@
 #pragma once
+#include "achievements/manager.hpp"
 #include "app/core.hpp"
 #include "art.hpp"
 #include "install/manager.hpp"
@@ -67,6 +68,12 @@ struct UpdatesViewData {
     std::string installedLauncherVersion = update::kLauncherVersion;
 };
 
+struct AchievementsViewData {
+    bool loaded = false;
+    achievements::AchievementsReport report{};
+    std::vector<size_t> filteredIndices;
+};
+
 struct View {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
@@ -77,7 +84,8 @@ struct View {
               const StatusViewData *statusData = nullptr,
               const SettingsViewData *settingsData = nullptr,
               const SongsViewData *songsData = nullptr,
-              const UpdatesViewData *updatesData = nullptr);
+              const UpdatesViewData *updatesData = nullptr,
+              const AchievementsViewData *achData = nullptr);
     void close();
     ~View() { close(); }
     View() = default;
@@ -94,5 +102,6 @@ struct View {
     void drawSettingsModal(const Navigation &nav, const SettingsViewData &data);
     void drawCustomSongsModal(const Navigation &nav, const SongsViewData &data);
     void drawUpdatesModal(const Navigation &nav, const UpdatesViewData &data);
+    void drawAchievementsModal(const Navigation &nav, const AchievementsViewData &data);
 };
 } // namespace ui

@@ -31,6 +31,9 @@ enum class Intent {
     updatesInstall,
     updatesRestart,
     updatesCancel,
+    openAchievements,
+    achievementsRefresh,
+    achievementsFilter,
 };
 enum class SongsSubmode {
     library = 0,
@@ -48,9 +51,11 @@ struct Navigation {
     int songsAction = 0;     // 0=Transfer, 1=Delete, 2=Refresh, 3=Back
     int deleteConfirmBtn = 0; // 0=Cancel (safe default), 1=Confirm Delete
     int updatesAction = 0;   // Updates: 0=Check/Cancel, 1=Download&Install/Restart, 2=Back
+    int achFilter = 0;       // Achievements: 0=All, 1=Unlocked, 2=Locked
+    int achIndex = 0;        // Selected achievement index in filtered view
     bool detail = false, connected = false;
     Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0,
-                bool updating = false, bool restartReady = false) {
+                bool updating = false, bool restartReady = false, int achCount = 0) {
         if (!in.connected) {
             connected = false;
             detail = false;
@@ -100,6 +105,9 @@ struct Navigation {
             }
             if (detail && selected == 4) {
                 return updating ? Intent::none : Intent::updatesCheck;
+            }
+            if (detail && selected == 5) {
+                return Intent::achievementsRefresh;
             }
             return Intent::refresh;
         }
@@ -151,6 +159,22 @@ struct Navigation {
             updatesAction = (updatesAction + hdir + 3) % 3;
             hRepeat = ms + (hDirection == hdir ? 130 : 370);
         }
+        if (detail && selected == 5) {
+            if (achCount > 0 && dir && (direction != dir || ms >= repeat)) {
+                achIndex = (achIndex + dir + achCount) % achCount;
+                repeat = ms + (direction == dir ? 130 : 370);
+            } else if (achCount <= 0) {
+                achIndex = 0;
+            }
+            if (hdir && (hDirection != hdir || ms >= hRepeat)) {
+                achFilter = (achFilter + hdir + 3) % 3;
+                achIndex = 0;
+                hRepeat = ms + (hDirection == hdir ? 130 : 370);
+                direction = dir;
+                hDirection = hdir;
+                return Intent::achievementsFilter;
+            }
+        }
         direction = dir;
         hDirection = hdir;
         if (!dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
@@ -173,6 +197,11 @@ struct Navigation {
                 if (selected == 4) {
                     updatesAction = 0;
                     return Intent::openUpdates;
+                }
+                if (selected == 5) {
+                    achFilter = 0;
+                    achIndex = 0;
+                    return Intent::openAchievements;
                 }
             } else if (selected == 0) {
                 return Intent::launch;
