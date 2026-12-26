@@ -20,8 +20,66 @@ public:
     VerificationWorker& operator=(const VerificationWorker&) = delete;
 
     bool start(const Manager& manager, const DiscoveryConfig& config = {}) {
+        return startInternal(manager, config, false);
+    }
+
+    bool startDiscover(const Manager& manager, const DiscoveryConfig& config = {}) {
+        return startInternal(manager, config, true);
+    }
+
+    void requestCancel() {
+        cancelled_.store(true, std::memory_order_relaxed);
+        if (job_) job_->cancel();
+    }
+
+    bool running() const { return active_ && !finished_.load(std::memory_order_acquire); }
+
+    bool isDiscoverOnly() const { return discoverOnly_; }
+
+    bool hasFinished() const { return active_ && finished_.load(std::memory_order_acquire); }
+
+    VerificationProgress progress() const {
+        VerificationProgress p;
+        p.phase = static_cast<VerificationPhase>(phase_.load(std::memory_order_relaxed));
+        p.bytesDone = bytesDone_.load(std::memory_order_relaxed);
+        p.bytesTotal = bytesTotal_.load(std::memory_order_relaxed);
+        p.filesChecked = filesChecked_.load(std::memory_order_relaxed);
+        p.filesTotal = filesTotal_.load(std::memory_order_relaxed);
+        p.cancelled = cancelled_.load(std::memory_order_relaxed);
+        return p;
+    }
+
+    bool takeResult(InstallationReport& out) {
+        if (!hasFinished()) return false;
+        joinThread();
+        if (discoverOnly_) {
+            out = std::move(discoverReport_);
+        } else if (job_) {
+            out = job_->report();
+            job_.reset();
+        }
+        active_ = false;
+        return true;
+    }
+
+    void stopAndJoin() {
+        if (!active_) return;
+        requestCancel();
+        joinThread();
+        job_.reset();
+        active_ = false;
+    }
+
+private:
+    bool startInternal(const Manager& manager, const DiscoveryConfig& config, bool discoverOnly) {
         stopAndJoin();
-        job_ = std::make_unique<VerificationJob>(manager, config);
+        managerPtr_ = &manager;
+        config_ = config;
+        discoverOnly_ = discoverOnly;
+        discoverReport_ = {};
+        if (!discoverOnly_) {
+            job_ = std::make_unique<VerificationJob>(manager, config);
+        }
         phase_.store(static_cast<int>(VerificationPhase::Discovering), std::memory_order_relaxed);
         bytesDone_.store(0, std::memory_order_relaxed);
         bytesTotal_.store(0, std::memory_order_relaxed);
@@ -33,7 +91,7 @@ public:
         active_ = true;
 
 #ifdef __SWITCH__
-        // Run read-only hashing worker on core 1 (or default core) so core 0 UI stays at 60 FPS.
+        // Run read-only hashing/discovery worker on core 1 so core 0 UI stays at 60 FPS.
         Result rc = threadCreate(&thread_, &VerificationWorker::switchEntry, this, nullptr,
                                  64 * 1024, 0x30, 1);
         if (R_FAILED(rc)) {
@@ -58,51 +116,17 @@ public:
         return true;
     }
 
-    void requestCancel() {
-        cancelled_.store(true, std::memory_order_relaxed);
-        if (job_) job_->cancel();
-    }
-
-    bool running() const { return active_ && !finished_.load(std::memory_order_acquire); }
-
-    bool hasFinished() const { return active_ && finished_.load(std::memory_order_acquire); }
-
-    VerificationProgress progress() const {
-        VerificationProgress p;
-        p.phase = static_cast<VerificationPhase>(phase_.load(std::memory_order_relaxed));
-        p.bytesDone = bytesDone_.load(std::memory_order_relaxed);
-        p.bytesTotal = bytesTotal_.load(std::memory_order_relaxed);
-        p.filesChecked = filesChecked_.load(std::memory_order_relaxed);
-        p.filesTotal = filesTotal_.load(std::memory_order_relaxed);
-        p.cancelled = cancelled_.load(std::memory_order_relaxed);
-        return p;
-    }
-
-    bool takeResult(InstallationReport& out) {
-        if (!hasFinished()) return false;
-        joinThread();
-        if (job_) {
-            out = job_->report();
-            job_.reset();
-        }
-        active_ = false;
-        return true;
-    }
-
-    void stopAndJoin() {
-        if (!active_) return;
-        requestCancel();
-        joinThread();
-        job_.reset();
-        active_ = false;
-    }
-
-private:
 #ifdef __SWITCH__
     static void switchEntry(void* arg) { static_cast<VerificationWorker*>(arg)->run(); }
 #endif
 
     void run() {
+        if (discoverOnly_) {
+            discoverReport_ = managerPtr_->discover(config_);
+            phase_.store(static_cast<int>(VerificationPhase::Completed), std::memory_order_relaxed);
+            finished_.store(true, std::memory_order_release);
+            return;
+        }
         while (job_->step(65536)) {
             auto p = job_->progress();
             phase_.store(static_cast<int>(p.phase), std::memory_order_relaxed);
@@ -133,6 +157,10 @@ private:
 #endif
     }
 
+    const Manager* managerPtr_ = nullptr;
+    DiscoveryConfig config_{};
+    bool discoverOnly_ = false;
+    InstallationReport discoverReport_{};
     std::unique_ptr<VerificationJob> job_;
     std::atomic<int> phase_{static_cast<int>(VerificationPhase::Idle)};
     std::atomic<uint64_t> bytesDone_{0};

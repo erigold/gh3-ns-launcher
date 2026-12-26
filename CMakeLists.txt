@@ -16,7 +16,7 @@ add_custom_command(OUTPUT ${catalog}
   COMMAND Python3::Interpreter tools/catalog.py resources/i18n/en.json ${catalog}
   DEPENDS tools/catalog.py resources/i18n/en.json
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} VERBATIM)
-add_library(core src/app/core.cpp src/install/manager.cpp ${catalog})
+add_library(core src/app/core.cpp src/install/manager.cpp src/settings/manager.cpp ${catalog})
 target_include_directories(core PUBLIC src ${CMAKE_CURRENT_BINARY_DIR})
 add_executable(diagnostic src/platform/host/main.cpp)
 target_link_libraries(diagnostic PRIVATE core)
@@ -33,6 +33,9 @@ add_test(NAME navigation COMMAND navigation_tests)
 add_executable(install_tests tests/install.cpp)
 target_link_libraries(install_tests PRIVATE core Threads::Threads)
 add_test(NAME installation_manager COMMAND install_tests)
+add_executable(settings_tests tests/settings.cpp)
+target_link_libraries(settings_tests PRIVATE core)
+add_test(NAME settings_manager COMMAND settings_tests)
 
 option(PREVIEW "Render the Switch menu with the host SDL software renderer" OFF)
 if(PREVIEW)

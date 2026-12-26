@@ -1,8 +1,9 @@
 # GH3-NS Launcher
 
-English, read-only Nintendo Switch homebrew front end for GH3-NS
-0.5.0-69d4437 and the tested Multi5 revision. See [Phase 3](docs/PHASE_3.md)
-and [Phase 2](docs/PHASE_2.md).
+English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437 and
+the tested Multi5 revision. See [Phase 4](docs/PHASE_4.md),
+[Phase 3](docs/PHASE_3.md), [Phase 2](docs/PHASE_2.md), and the independent
+[save-language compatibility report](docs/SAVE_LANGUAGE_COMPATIBILITY.md).
 The game, installer, reference image, private UI art and telemetry are excluded
 from Git. This repository has no update or download feature.
 
@@ -17,21 +18,21 @@ release held controls.
   mandatory pre-launch cryptographic verification before teardown.
 * Inside Installation Status, Left/Right selects Verify Installation (or
   Cancel Verification while running), Refresh, or Back.
-* B returns to the main menu (verification continues safely in the background
-  or cancels pre-launch verification before teardown). X refreshes. Plus exits.
-* Y ends the graphics session and shows diagnostics. Press Plus to exit.
+* Inside Settings, Up/Down selects Motion Whammy, Motion Star Power,
+  Strumming Mode (Controller; Joy-Con Motion blocked in 0.5.0-69d4437),
+  Game Language (read-only, temporarily disabled), or the action bar
+  (Apply Changes, Discard Changes, Restore Previous, Back). Changes remain
+  in memory until explicitly applied with SHA-256 verified backup and journal.
+* B returns to the main menu without auto-saving. X runs async Refresh.
+* Y ends the graphics session and shows diagnostics. Plus exits.
 * Reconnect a missing controller and release buttons to resume safely.
 
 Installation Status inspects `sdmc:/switch/gh3-nx/` (plus bounded depth-1
-alternative detection under `sdmc:/switch/`), separating file presence,
-NRO/XEX2 structural checks, revision compatibility, manifest version lookup
-and incremental SHA-256 verification. Full verification checks NRO and XEX
-SHA-256 plus 11 required DATA directories and 8 core DATA file sizes; it
-explicitly reports partial DATA coverage and never certifies all 3.58 GB of
-game data. Before dispatch, the launcher enforces mandatory verification,
-joins background workers, tears down SDL and queues
-`sdmc:/switch/gh3-nx/gh3-nx.nro` as both executable and argv[0].
-The game manages its own saves, caches and logs.
+alternative detection under `sdmc:/switch/`) strictly read-only. Settings
+Manager writes only `input_guitar_alt` and `input_guitar_motion_physical` in
+`sdmc:/switch/gh3-nx/gh3.toml` using span-preserving TOML patching, SHA-256
+verified backups under `sdmc:/switch/gh3-ns-launcher/backups/`, journaling,
+and crash recovery. Never modifies saves, achievements, DLC, or `user_language`.
 
 ## Build and test
 
@@ -64,9 +65,9 @@ Embedded labels and the ASCII glyph atlas are built from resources/i18n/en.json.
 Keep catalog keys in sync and verify glyph coverage and layout before adding
 another language. No runtime font or JSON library is required.
 
-Optional host preview needs pkg-config, SDL2 and zlib. It renders 19 BMPs
-under build/uihost/art, including all selections, Installation Status states,
-panels and a failure.
+Optional host preview needs pkg-config, SDL2 and zlib. It renders 21 BMPs
+under build/uihost/art, including all selections, Installation Status,
+Settings states, panels and a failure.
 
 ```sh
 cmake -S . -B build/uihost -DPREVIEW=ON -DSANITIZE=ON \

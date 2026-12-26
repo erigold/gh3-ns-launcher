@@ -403,7 +403,117 @@ void View::drawInstallStatusModal(const Navigation &nav, K /*status*/, const Sta
     }
 }
 
-void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData) {
+void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data) {
+    put(A::panel, 118, 34, 1044, 594, -0.5);
+    put(A::tape, 96, 12);
+    put(A::tape, 1072, 534);
+
+    // Header + status badge
+    label(K::settings, 236, 126, 360, ink, 38);
+    bool pending = data.hasPending();
+    bool hasErr = data.loadFailed || data.messageIsError;
+    A badge = hasErr ? A::error_red : (pending ? A::update_yellow : A::ready_green);
+    K badgeKey = hasErr ? K::setErrorBadge : (pending ? K::setUnsavedBadge : K::setSavedBadge);
+    int badgeCol = hasErr ? red : (pending ? amber : green);
+    put(badge, 694, 112, 28, 28);
+    drawText(app::text(badgeKey), 730, 113, 260, badgeCol, 1.0f);
+    put(A::rule, 236, 152, 756, 7);
+
+    std::string langVal = std::string(settings::SettingsManager::languageName(data.draft.languageId)) +
+                          " - " + app::text(K::setLangLocked);
+
+    struct SettingRow {
+        K labelKey;
+        std::string value;
+        int valColor;
+        bool editable;
+    };
+    SettingRow rows[4] = {
+        {K::setMotionWhammy,
+         app::text(data.draft.motionWhammy ? K::setEnabled : K::setDisabled),
+         data.draft.motionWhammy ? green : ink,
+         !data.loadFailed},
+        {K::setMotionStar,
+         app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled),
+         data.draft.motionStarPower ? green : ink,
+         !data.loadFailed},
+        {K::setStrumMode,
+         app::text(K::setStrumBlocked),
+         amber,
+         false},
+        {K::setLanguage,
+         langVal,
+         ink,
+         false},
+    };
+
+    int y = 172;
+    for (int i = 0; i < 4; ++i) {
+        bool active = (nav.settingsRow == i);
+        if (active) {
+            put(A::selected, 234, y - 4, 758, 46, -0.3);
+            put(A::pick, 206, y + 4, 30, 30, 8);
+        } else {
+            SDL_Rect box{236, y, 756, 38};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, (i & 1) ? 14 : 24);
+            SDL_RenderFillRect(renderer, &box);
+        }
+        drawText(app::text(rows[i].labelKey), 252, y + 7, 230, active ? paper : red, 0.94f);
+        drawText(rows[i].value, 500, y + 7, 476, active ? paper : rows[i].valColor, 0.90f);
+        y += 52;
+    }
+
+    put(A::rule, 236, 386, 756, 6);
+
+    // Feedback / coupling / error banner
+    K noteKey = K::unchanged;
+    int noteColor = ink;
+    if (data.hasMessage) {
+        noteKey = data.messageKey;
+        noteColor = data.messageIsError ? red : (data.messageIsOk ? green : amber);
+    } else if (data.draft.motionWhammy != data.draft.motionStarPower) {
+        noteKey = K::setCoupledNote;
+        noteColor = amber;
+    } else if (pending) {
+        noteKey = K::setPendingNote;
+        noteColor = amber;
+    } else {
+        noteKey = K::unchanged;
+        noteColor = ink;
+    }
+    drawText(app::text(noteKey), 240, 404, 748, noteColor, 0.88f);
+    drawText(app::text(data.hasBackup ? K::setBackupReady : K::setBackupAuto),
+             240, 434, 748, ink, 0.82f);
+
+    // 4 Action buttons: Apply Changes, Discard Changes, Restore Previous, Back
+    const char *btnLabels[4] = {
+        app::text(K::setApply),
+        app::text(K::setDiscard),
+        app::text(K::setRestoreShort),
+        app::text(K::back),
+    };
+    const int btnX[4] = {236, 428, 600, 848};
+    const int btnW[4] = {182, 162, 238, 144};
+    for (int i = 0; i < 4; ++i) {
+        bool active = (nav.settingsRow == 4 && nav.settingsAction == i);
+        if (active) {
+            put(A::selected, btnX[i], 480, btnW[i], 48, -0.5);
+            put(A::pick, btnX[i] - 18, 488, 30, 30, 8);
+        } else {
+            SDL_Rect box{btnX[i], 484, btnW[i], 40};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
+            SDL_RenderDrawRect(renderer, &box);
+        }
+        int tw = measureText(btnLabels[i], 0.86f);
+        int tx = btnX[i] + std::max(10, (btnW[i] - tw) / 2);
+        drawText(btnLabels[i], tx, 493, btnW[i] - 18, active ? paper : ink, 0.86f);
+    }
+}
+
+void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData,
+                const SettingsViewData *settingsData) {
     SDL_SetRenderDrawColor(renderer, 22, 21, 20, 255);
     SDL_RenderClear(renderer);
     put(A::bg, 0, 0);
@@ -431,7 +541,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
     bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
-    bool soon = nav.selected >= 2 && nav.selected <= 6;
+    bool soon = nav.selected >= 3 && nav.selected <= 6;
 
     A badge = soon         ? A::update_yellow
               : verifying  ? A::update_yellow
@@ -494,7 +604,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         label(key, x + 43, 685, width, paper);
     };
     bool canLaunch = (valid || unverified);
-    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1)
+    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 || nav.selected == 2)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
              401, 131);
     hint(A::button_b, K::back, 589, 100);
@@ -507,6 +617,10 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         shade({0, 0, 1280, 650}, 182);
         if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 1 && hasReport) {
             drawInstallStatusModal(nav, status, *statusData);
+            return;
+        }
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 2 && settingsData) {
+            drawSettingsModal(nav, *settingsData);
             return;
         }
         put(A::panel, 284, 83, 712, 488, -1);

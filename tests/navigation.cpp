@@ -93,8 +93,43 @@ int main() {
     n.step({}, 860);
     n.step(left, 870);
     check(n.statusAction == 2);
+    n.step({}, 875);
+    n.step(back, 880);
+
+    // Phase 4: Settings screen navigation (rows 0..4, toggle, actions Apply/Discard/Restore/Back)
+    n.step({}, 885);
+    n.selected = 2;
+    check(n.step(a, 890) == Intent::openSettings && n.detail && n.settingsRow == 0);
+    n.step({}, 895);
+    check(n.step(a, 900) == Intent::settingsToggle);
+    n.step({}, 905);
+    check(n.step(right, 910) == Intent::settingsToggle);
+    n.step({}, 915);
+    Input downOnly;
+    downOnly.down = true;
+    for (int r = 1; r <= 4; ++r) {
+        n.step(downOnly, 920 + r * 10);
+        check(n.settingsRow == r);
+        n.step({}, 925 + r * 10);
+    }
+    check(n.step(a, 980) == Intent::settingsApply);
+    n.step({}, 985);
+    n.step(right, 990);
+    check(n.settingsAction == 1);
+    n.step({}, 995);
+    check(n.step(a, 1000) == Intent::settingsDiscard);
+    n.step({}, 1005);
+    n.step(right, 1010);
+    check(n.settingsAction == 2);
+    n.step({}, 1015);
+    check(n.step(a, 1020) == Intent::settingsRestore);
+    n.step({}, 1025);
+    n.step(right, 1030);
+    check(n.settingsAction == 3);
+    n.step({}, 1035);
+    check(n.step(a, 1040) == Intent::none && !n.detail);
 
     Input plus;
     plus.quit = true;
-    check(n.step(plus, 900) == Intent::exit);
+    check(n.step(plus, 1100) == Intent::exit);
 }

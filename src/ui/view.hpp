@@ -3,6 +3,7 @@
 #include "art.hpp"
 #include "install/manager.hpp"
 #include "navigation.hpp"
+#include "settings/manager.hpp"
 #include <SDL.h>
 #include <string>
 #include <string_view>
@@ -21,6 +22,20 @@ struct StatusViewData {
     bool hasReport = false;
 };
 
+struct SettingsViewData {
+    bool loaded = false;
+    bool loadFailed = false;
+    bool hasBackup = false;
+    bool messageIsError = false;
+    bool messageIsOk = false;
+    settings::ControlSettings saved{};
+    settings::ControlSettings draft{};
+    app::Key messageKey = app::Key::unchanged;
+    bool hasMessage = false;
+
+    bool hasPending() const { return loaded && !loadFailed && (draft != saved); }
+};
+
 struct View {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
@@ -28,7 +43,8 @@ struct View {
     bool open();
     bool load(const unsigned char *data, size_t length);
     void draw(const Navigation &nav, app::Key status, bool checking = false,
-              const StatusViewData *statusData = nullptr);
+              const StatusViewData *statusData = nullptr,
+              const SettingsViewData *settingsData = nullptr);
     void close();
     ~View() { close(); }
     View() = default;
@@ -42,5 +58,6 @@ struct View {
     void drawText(std::string_view text, int x, int y, int maxWidth, int color, float scale = 1.0f);
     void drawInstallStatusModal(const Navigation &nav, app::Key status,
                                 const StatusViewData &data);
+    void drawSettingsModal(const Navigation &nav, const SettingsViewData &data);
 };
 } // namespace ui

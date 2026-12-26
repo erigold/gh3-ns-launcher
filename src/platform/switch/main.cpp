@@ -1,6 +1,7 @@
 #include "app/core.hpp"
 #include "install/manager.hpp"
 #include "install/worker.hpp"
+#include "settings/manager.hpp"
 #include "ui/view.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -45,12 +46,35 @@ Key mapStateToCoreKey(const install::InstallationReport &r) {
     return Key::invalid;
 }
 
+Key mapSettingsErrorKey(settings::SettingsError err) {
+    using E = settings::SettingsError;
+    switch (err) {
+    case E::NotFound: return Key::setErrNotFound;
+    case E::InvalidToml: return Key::setErrInvalidToml;
+    case E::IncompatibleCombination: return Key::setCoupledNote;
+    case E::UnsupportedFeature: return Key::setStrumNotice;
+    case E::ConflictingProviders: return Key::setErrConflict;
+    case E::ExternalModification: return Key::setErrExternal;
+    case E::InsufficientSpace: return Key::setErrSpace;
+    case E::BackupFailed: return Key::setErrBackup;
+    case E::ReplaceFailedRolledBack: return Key::setErrRollback;
+    case E::NoValidBackup:
+    case E::CorruptedBackup: return Key::setErrNoBackup;
+    case E::AmbiguousRecovery: return Key::setErrRecovery;
+    default: return Key::setErrWrite;
+    }
+}
+
 struct Switch final : Services {
     ui::View view;
     install::PosixReadOnlyFs fs;
     install::Manager manager{fs};
     install::VerificationWorker worker;
+    settings::PosixSettingsFs settingsFs;
+    settings::SettingsManager settingsMgr{settingsFs};
     ui::StatusViewData statusData{};
+    ui::SettingsViewData settingsData{};
+    std::string settingsBaselineSha;
 
     bool close() {
         worker.stopAndJoin();
@@ -88,8 +112,8 @@ struct Switch final : Services {
             args, sizeof args,
             "%s --gh3_audio_probe_host=%u.%u.%u.%u --gh3_audio_probe_port=28775"
             " --gh3_thermal_probe_port=28776 --gh3_switch_gpu_boost=false --switch_gpu_mhz=0"
-            " --input_guitar_alt=false --input_xbox_layout=false"
-            " --gh3_swap_capture_path=sdmc:/switch/p3-%llu.bin --log_file=sdmc:/switch/p3-%llu.log",
+            " --input_xbox_layout=false"
+            " --gh3_swap_capture_path=sdmc:/switch/p4-%llu.bin --log_file=sdmc:/switch/p4-%llu.log",
             argv, ip[0], ip[1], ip[2], ip[3], id, id);
         if (n < 0 || n >= int(sizeof args))
             return 1;
@@ -125,6 +149,7 @@ struct Metrics {
     u64 last = 0, total = 0, verifyTotal = 0, response = 0;
     u64 init = 0, load = 0, ready = 0, idleStart = 0, ticks = 0;
     u64 discoveryUs = 0, verifyUs = 0, cancelUs = 0;
+    u64 settingsLoadUs = 0, settingsApplyUs = 0, settingsRestoreUs = 0;
     double cpu = -1;
 
     void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
@@ -189,6 +214,8 @@ struct Metrics {
         }
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::statDiscovery),
                discoveryUs / 1e3, verifyUs / 1e3, cancelUs / 1e3);
+        printf("  %s   %.2f / %.2f / %.2f\n", text(Key::statSettingsIo),
+               settingsLoadUs / 1e3, settingsApplyUs / 1e3, settingsRestoreUs / 1e3);
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
                ready / 1e3);
         printf("  %s   %.2f / %.2f\n", text(Key::memory), heap / 1048576., mem / 1048576.);
@@ -253,35 +280,91 @@ int main() {
     metrics.load = now() - start - metrics.init;
 
     auto present = [&](bool checking) {
-        v.draw(nav, statusOf(core), checking, &platform.statusData);
+        v.draw(nav, statusOf(core), checking, &platform.statusData, &platform.settingsData);
         SDL_RenderPresent(v.renderer);
     };
 
-    // Fast startup discovery (non-hashing) so UI reaches 60 FPS immediately.
+    // Fast startup discovery + recovery check for any interrupted settings transaction.
     present(true);
     {
         u64 t0 = now();
+        platform.settingsMgr.recoverIfNeeded();
         platform.statusData.report = platform.manager.discover();
         platform.statusData.hasReport = true;
         metrics.discoveryUs = now() - t0;
     }
     core.handle(Action::refresh);
 
-    u64 verifyStartUs = 0;
+    u64 workerStartUs = 0;
     u64 cancelStartUs = 0;
     bool preLaunchPending = false;
+    bool workerDiscoverOnly = false;
+
+    auto loadSettingsState = [&]() {
+        u64 t0 = now();
+        auto res = platform.settingsMgr.load();
+        metrics.settingsLoadUs = now() - t0;
+        auto &sd = platform.settingsData;
+        sd.loaded = true;
+        sd.hasBackup = res.hasValidBackup;
+        if (res.error != settings::SettingsError::Ok) {
+            sd.loadFailed = true;
+            sd.hasMessage = true;
+            sd.messageIsError = true;
+            sd.messageIsOk = false;
+            sd.messageKey = mapSettingsErrorKey(res.error);
+            platform.settingsBaselineSha.clear();
+            return;
+        }
+        sd.loadFailed = false;
+        sd.saved = res.current;
+        sd.draft = res.current;
+        platform.settingsBaselineSha = res.baselineSha256;
+        if (res.recovery.recovered) {
+            sd.hasMessage = true;
+            sd.messageIsError = false;
+            sd.messageIsOk = true;
+            sd.messageKey = Key::setRecoveredOk;
+        } else if (res.hadConflictingProviders) {
+            sd.hasMessage = true;
+            sd.messageIsError = true;
+            sd.messageIsOk = false;
+            sd.messageKey = Key::setErrConflict;
+        } else {
+            sd.hasMessage = false;
+            sd.messageIsError = false;
+            sd.messageIsOk = false;
+        }
+    };
 
     auto startVerification = [&](bool forLaunch) {
         if (platform.worker.running()) {
-            if (forLaunch) preLaunchPending = true;
+            if (forLaunch && !workerDiscoverOnly) preLaunchPending = true;
             return;
         }
-        verifyStartUs = now();
+        workerStartUs = now();
         cancelStartUs = 0;
+        workerDiscoverOnly = false;
         if (platform.worker.start(platform.manager)) {
             platform.statusData.verifying = true;
             platform.statusData.preLaunchVerifying = forLaunch;
             preLaunchPending = forLaunch;
+            platform.statusData.progress = platform.worker.progress();
+        }
+    };
+
+    auto startAsyncRefresh = [&]() {
+        if (platform.worker.running()) {
+            platform.worker.stopAndJoin();
+            platform.statusData.verifying = false;
+            preLaunchPending = false;
+            platform.statusData.preLaunchVerifying = false;
+        }
+        workerStartUs = now();
+        cancelStartUs = 0;
+        workerDiscoverOnly = true;
+        if (platform.worker.startDiscover(platform.manager)) {
+            platform.statusData.verifying = true;
             platform.statusData.progress = platform.worker.progress();
         }
     };
@@ -301,27 +384,29 @@ int main() {
             if (event.type == SDL_QUIT)
                 return platform.close() ? 0 : 1;
 
-        // Poll background verification worker (non-blocking)
+        // Poll background worker (non-blocking for both Verify and async Refresh)
         if (platform.statusData.verifying) {
             platform.statusData.progress = platform.worker.progress();
             if (platform.worker.hasFinished()) {
                 install::InstallationReport result;
                 if (platform.worker.takeResult(result)) {
                     u64 doneUs = now();
-                    if (result.wasCancelled) {
+                    if (workerDiscoverOnly) {
+                        metrics.discoveryUs = doneUs - workerStartUs;
+                    } else if (result.wasCancelled) {
                         if (cancelStartUs) metrics.cancelUs = doneUs - cancelStartUs;
-                        // Preserve discovered non-crypto facts with cancelled flag.
                         result.wasCancelled = true;
-                    } else if (verifyStartUs) {
-                        metrics.verifyUs = doneUs - verifyStartUs;
+                    } else if (workerStartUs) {
+                        metrics.verifyUs = doneUs - workerStartUs;
                     }
                     platform.statusData.report = std::move(result);
                     platform.statusData.hasReport = true;
                 }
                 platform.statusData.verifying = false;
-                bool launchNow = preLaunchPending &&
+                bool launchNow = !workerDiscoverOnly && preLaunchPending &&
                                  platform.statusData.report.state == install::InstallState::Ready;
                 preLaunchPending = false;
+                workerDiscoverOnly = false;
                 platform.statusData.preLaunchVerifying = false;
                 cancelStartUs = 0;
                 if (launchNow) {
@@ -349,6 +434,8 @@ int main() {
         auto before = now();
         int oldSel = nav.selected;
         int oldAct = nav.statusAction;
+        int oldSRow = nav.settingsRow;
+        int oldSAct = nav.settingsAction;
         auto action = nav.step(
             {padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
              bool(b & HidNpadButton_Left), bool(b & HidNpadButton_Right),
@@ -378,16 +465,85 @@ int main() {
         } else if (action == ui::Intent::cancel) {
             cancelVerification();
         } else if (action == ui::Intent::refresh) {
-            if (platform.statusData.verifying) {
-                cancelVerification();
-                platform.worker.stopAndJoin();
-                platform.statusData.verifying = false;
+            startAsyncRefresh();
+            if (nav.detail && nav.selected == 2) loadSettingsState();
+        } else if (action == ui::Intent::openSettings) {
+            loadSettingsState();
+        } else if (action == ui::Intent::settingsToggle) {
+            auto &sd = platform.settingsData;
+            if (!sd.loadFailed) {
+                sd.hasMessage = false;
+                sd.messageIsError = false;
+                sd.messageIsOk = false;
+                if (nav.settingsRow == 0) {
+                    sd.draft.motionWhammy = !sd.draft.motionWhammy;
+                } else if (nav.settingsRow == 1) {
+                    sd.draft.motionStarPower = !sd.draft.motionStarPower;
+                } else if (nav.settingsRow == 2) {
+                    sd.hasMessage = true;
+                    sd.messageKey = Key::setStrumNotice;
+                } else if (nav.settingsRow == 3) {
+                    sd.hasMessage = true;
+                    sd.messageKey = Key::setLangNotice;
+                }
             }
+        } else if (action == ui::Intent::settingsApply) {
+            auto &sd = platform.settingsData;
+            if (!sd.loadFailed) {
+                if (!sd.hasPending()) {
+                    sd.hasMessage = true;
+                    sd.messageIsError = false;
+                    sd.messageIsOk = false;
+                    sd.messageKey = Key::setNoChanges;
+                } else {
+                    u64 t0 = now();
+                    auto res = platform.settingsMgr.apply(sd.draft, platform.settingsBaselineSha);
+                    metrics.settingsApplyUs = now() - t0;
+                    if (res.error == settings::SettingsError::Ok) {
+                        sd.saved = sd.draft;
+                        platform.settingsBaselineSha = res.newSha256;
+                        sd.hasBackup = true;
+                        sd.hasMessage = true;
+                        sd.messageIsError = false;
+                        sd.messageIsOk = true;
+                        sd.messageKey = Key::setSavedOk;
+                    } else {
+                        if (res.error == settings::SettingsError::ExternalModification) {
+                            loadSettingsState();
+                        }
+                        sd.hasMessage = true;
+                        sd.messageIsError = true;
+                        sd.messageIsOk = false;
+                        sd.messageKey = mapSettingsErrorKey(res.error);
+                    }
+                }
+            }
+        } else if (action == ui::Intent::settingsDiscard) {
+            auto &sd = platform.settingsData;
+            if (!sd.loadFailed) {
+                sd.draft = sd.saved;
+                sd.hasMessage = true;
+                sd.messageIsError = false;
+                sd.messageIsOk = false;
+                sd.messageKey = Key::setDiscardedOk;
+            }
+        } else if (action == ui::Intent::settingsRestore) {
+            auto &sd = platform.settingsData;
             u64 t0 = now();
-            platform.statusData.report = platform.manager.discover();
-            platform.statusData.hasReport = true;
-            metrics.discoveryUs = now() - t0;
-            core.handle(Action::refresh);
+            auto res = platform.settingsMgr.restorePrevious();
+            metrics.settingsRestoreUs = now() - t0;
+            if (res.error == settings::SettingsError::Ok) {
+                loadSettingsState();
+                sd.hasMessage = true;
+                sd.messageIsError = false;
+                sd.messageIsOk = true;
+                sd.messageKey = Key::setRestoredOk;
+            } else {
+                sd.hasMessage = true;
+                sd.messageIsError = true;
+                sd.messageIsOk = false;
+                sd.messageKey = mapSettingsErrorKey(res.error);
+            }
         } else if (action == ui::Intent::launch) {
             auto st = statusOf(core);
             bool launchEligible = (st == Key::ready || st == Key::checking);
@@ -395,7 +551,6 @@ int main() {
                 if (!platform.application() || !platform.nextLoad()) {
                     core.handle(Action::refresh);
                 } else {
-                    // Mandatory pre-launch cryptographic verification before teardown/NextLoad.
                     startVerification(true);
                 }
             }
@@ -405,7 +560,8 @@ int main() {
         auto end = now();
         if (!metrics.ready && nav.connected)
             metrics.ready = end - start;
-        bool moved = (oldSel != nav.selected || oldAct != nav.statusAction);
+        bool moved = (oldSel != nav.selected || oldAct != nav.statusAction ||
+                      oldSRow != nav.settingsRow || oldSAct != nav.settingsAction);
         metrics.frame(end,
                       nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
                       moved ? before : 0, platform.statusData.verifying);

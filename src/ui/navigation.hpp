@@ -8,10 +8,25 @@ struct Input {
     int stick = 0;
     int stickX = 0;
 };
-enum class Intent { none, refresh, launch, exit, stats, verify, cancel };
+enum class Intent {
+    none,
+    refresh,
+    launch,
+    exit,
+    stats,
+    verify,
+    cancel,
+    openSettings,
+    settingsToggle,
+    settingsApply,
+    settingsDiscard,
+    settingsRestore,
+};
 struct Navigation {
     int selected = 0;
-    int statusAction = 0; // 0 = Verify/Cancel, 1 = Refresh, 2 = Back
+    int statusAction = 0;   // Installation Status: 0 = Verify/Cancel, 1 = Refresh, 2 = Back
+    int settingsRow = 0;    // Settings: 0=Whammy, 1=StarPower, 2=Strumming, 3=Language, 4=Actions
+    int settingsAction = 0; // Settings Action row: 0=Apply, 1=Discard, 2=Restore, 3=Back
     bool detail = false, connected = false;
     Intent step(Input in, uint64_t ms, bool verifying = false) {
         if (!in.connected) {
@@ -52,6 +67,22 @@ struct Navigation {
             statusAction = (statusAction + hdir + 3) % 3;
             hRepeat = ms + (hDirection == hdir ? 130 : 370);
         }
+        if (detail && selected == 2) {
+            if (dir && (direction != dir || ms >= repeat)) {
+                settingsRow = (settingsRow + dir + 5) % 5;
+                repeat = ms + (direction == dir ? 130 : 370);
+            }
+            if (hdir && (hDirection != hdir || ms >= hRepeat)) {
+                hRepeat = ms + (hDirection == hdir ? 130 : 370);
+                if (settingsRow == 4) {
+                    settingsAction = (settingsAction + hdir + 4) % 4;
+                } else {
+                    direction = dir;
+                    hDirection = hdir;
+                    return Intent::settingsToggle;
+                }
+            }
+        }
         direction = dir;
         hDirection = hdir;
         if (!dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
@@ -59,6 +90,11 @@ struct Navigation {
             if (!detail) {
                 detail = true;
                 if (selected == 1) statusAction = 0;
+                if (selected == 2) {
+                    settingsRow = 0;
+                    settingsAction = 0;
+                    return Intent::openSettings;
+                }
             } else if (selected == 0) {
                 return Intent::launch;
             } else if (selected == 1) {
@@ -66,6 +102,14 @@ struct Navigation {
                     return verifying ? Intent::cancel : Intent::verify;
                 if (statusAction == 1)
                     return Intent::refresh;
+                detail = false;
+            } else if (selected == 2) {
+                if (settingsRow < 4) {
+                    return Intent::settingsToggle;
+                }
+                if (settingsAction == 0) return Intent::settingsApply;
+                if (settingsAction == 1) return Intent::settingsDiscard;
+                if (settingsAction == 2) return Intent::settingsRestore;
                 detail = false;
             }
         }

@@ -22,7 +22,14 @@ valReadError valPathError valMulti5Ok valMulti5Unver valXexUnsup valXexCorrupt
 valDataIncomp valDataCorrupt valMissingCfg valMerged valPackages valPackage valFiles
 valFile valProfiles valProfile valAlt valNacpHint valManifestOk valFastCheck
 valVerifyFirst valPreLaunch valCancelHint valFree valDirs valCore
-statDiscovery statVerifyFps""".split()
+statDiscovery statVerifyFps
+setMotionWhammy setMotionStar setStrumMode setLanguage setEnabled setDisabled
+setController setStrumBlocked setLangLocked setApply setDiscard setRestore
+setRestoreShort setSavedBadge setUnsavedBadge setErrorBadge setPendingNote
+setCoupledNote setSavedOk setDiscardedOk setRestoredOk setStrumNotice setLangNotice
+setBackupReady setBackupAuto setNoChanges setErrNotFound setErrInvalidToml
+setErrExternal setErrSpace setErrBackup setErrWrite setErrRollback setErrNoBackup
+setErrConflict setErrRecovery setRecoveredOk statSettingsIo""".split()
 
 KEYS = SPRITE_KEYS + EXTRA_KEYS
 

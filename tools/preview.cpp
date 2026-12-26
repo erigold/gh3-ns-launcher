@@ -32,6 +32,17 @@ static ui::StatusViewData sampleReady() {
     return d;
 }
 
+static ui::SettingsViewData sampleSettings() {
+    ui::SettingsViewData s;
+    s.loaded = true;
+    s.hasBackup = true;
+    s.saved.motionWhammy = false;
+    s.saved.motionStarPower = false;
+    s.saved.languageId = 1;
+    s.draft = s.saved;
+    return s;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3)
         return 1;
@@ -57,40 +68,38 @@ int main(int argc, char **argv) {
     ui::Navigation nav;
     nav.connected = true;
     auto readyData = sampleReady();
+    auto setData = sampleSettings();
     for (int i = 0; i < 17; i++) {
         nav.selected = i % 8;
         nav.detail = i >= 8 && i < 16;
         nav.statusAction = 0;
+        nav.settingsRow = 0;
+        nav.settingsAction = 0;
         v.draw(nav, i == 16 ? app::Key::badNro : app::Key::ready, false,
-               i == 16 ? nullptr : &readyData);
+               i == 16 ? nullptr : &readyData, &setData);
         SDL_RenderPresent(v.renderer);
         if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/" + std::to_string(i) + ".bmp").c_str()))
             return 3;
     }
-    // Render additional Phase 3 Installation Status states: verifying, unknown build, corrupted.
-    auto verifying = readyData;
-    verifying.verifying = true;
-    verifying.progress.phase = install::VerificationPhase::HashingNro;
-    verifying.progress.bytesDone = 35000000;
-    verifying.progress.bytesTotal = 76593206;
-    nav.selected = 1;
+
+    // Phase 4 Settings states: unsaved enabled motion + action bar focus
+    nav.selected = 2;
     nav.detail = true;
-    nav.statusAction = 0;
-    v.draw(nav, app::Key::checking, false, &verifying);
+    nav.settingsRow = 4;
+    nav.settingsAction = 0;
+    setData.draft.motionWhammy = true;
+    setData.draft.motionStarPower = true;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/17_verifying.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/19_settings_pending.bmp").c_str()))
         return 3;
 
-    auto unknown = readyData;
-    unknown.report.state = install::InstallState::UnknownBuild;
-    unknown.report.nroHashKnown = false;
-    unknown.report.verifiedBuildId.clear();
-    unknown.report.versionSource = install::VersionSource::NacpHintOnly;
-    unknown.report.nroNacpVersion = "0.5.1-custom";
-    nav.statusAction = 1;
-    v.draw(nav, app::Key::badNro, false, &unknown);
+    // Coupled warning state
+    nav.settingsRow = 0;
+    setData.draft.motionStarPower = false;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/18_unknown.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_coupled.bmp").c_str()))
         return 3;
 
     v.close();
