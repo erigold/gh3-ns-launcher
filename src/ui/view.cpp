@@ -516,8 +516,222 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     }
 }
 
+void View::drawCustomSongsModal(const Navigation &nav, const SongsViewData &data) {
+    put(A::panel, 118, 34, 1044, 594, -0.5);
+    put(A::tape, 96, 12);
+    put(A::tape, 1072, 534);
+
+    if (nav.songsMode == SongsSubmode::deleteConfirm) {
+        label(K::songDelTitle, 236, 126, 620, red, 36);
+        put(A::error_red, 920, 112, 28, 28);
+        put(A::rule, 236, 152, 756, 7);
+
+        if (nav.songIndex >= 0 && static_cast<size_t>(nav.songIndex) < data.library.songs.size()) {
+            const auto &s = data.library.songs[static_cast<size_t>(nav.songIndex)];
+            drawText(s.title, 242, 184, 744, ink, 1.15f);
+            drawText(s.artist + (s.hasYear ? (" (" + s.year + ")") : ""), 242, 224, 744, red, 0.96f);
+            std::string meta = "Folder: " + s.dirName + "   |   " +
+                               install::Manager::formatBytes(s.sizeBytes) + "   |   " +
+                               std::to_string(s.fileCount) + " files";
+            drawText(meta, 242, 266, 744, ink, 0.86f);
+        }
+        put(A::rule, 236, 314, 756, 5);
+        drawText(app::text(K::songDelWarn), 242, 342, 744, red, 0.92f);
+
+        const char *btnLabels[2] = {app::text(K::songCancel), app::text(K::songConfirmDel)};
+        const int btnX[2] = {296, 616};
+        const int btnW[2] = {280, 280};
+        for (int i = 0; i < 2; ++i) {
+            bool active = (nav.deleteConfirmBtn == i);
+            if (active) {
+                put(A::selected, btnX[i], 458, btnW[i], 50, -0.5);
+                put(A::pick, btnX[i] - 18, 466, 30, 30, 8);
+            } else {
+                SDL_Rect box{btnX[i], 462, btnW[i], 42};
+                SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
+                SDL_RenderFillRect(renderer, &box);
+                SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
+                SDL_RenderDrawRect(renderer, &box);
+            }
+            int tw = measureText(btnLabels[i], 0.92f);
+            int tx = btnX[i] + std::max(12, (btnW[i] - tw) / 2);
+            drawText(btnLabels[i], tx, 472, btnW[i] - 24, active ? paper : (i == 1 ? red : ink), 0.92f);
+        }
+        return;
+    }
+
+    if (nav.songsMode == SongsSubmode::transfer) {
+        const auto &t = data.transfer;
+        label(K::songTransfer, 236, 126, 420, ink, 38);
+        bool busy = (t.phase == songs::TransferPhase::Receiving ||
+                     t.phase == songs::TransferPhase::Validating);
+        A badge = !t.running ? A::error_red : (busy ? A::update_yellow : A::ready_green);
+        K bKey = !t.running ? K::songServerOff : (busy ? K::songServerBusy : K::songServerOn);
+        int bCol = !t.running ? red : (busy ? amber : green);
+        put(badge, 676, 112, 28, 28);
+        drawText(app::text(bKey), 712, 113, 280, bCol, 0.96f);
+        put(A::rule, 236, 152, 756, 7);
+
+        drawText(app::text(K::songTransferNote), 240, 170, 748, ink, 0.88f);
+
+        std::string url = t.running && !t.ipAddress.empty() && t.port > 0
+                              ? ("http://" + t.ipAddress + ":" + std::to_string(t.port))
+                              : app::text(K::valUnavailable);
+        std::string code = t.running && !t.sessionCode.empty() ? t.sessionCode : "------";
+
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 24);
+        SDL_Rect urlBox{236, 206, 756, 46};
+        SDL_RenderFillRect(renderer, &urlBox);
+        drawText(app::text(K::songUrlLabel), 252, 217, 210, red, 0.92f);
+        drawText(url, 474, 215, 504, green, 1.04f);
+
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 16);
+        SDL_Rect codeBox{236, 260, 756, 46};
+        SDL_RenderFillRect(renderer, &codeBox);
+        drawText(app::text(K::songCodeLabel), 252, 271, 210, red, 0.92f);
+        drawText(code, 474, 269, 504, ink, 1.12f);
+
+        drawText(app::text(K::songProgLabel), 240, 326, 220, red, 0.88f);
+        std::string statusLine = t.lastMessage.empty() ? app::text(K::songServerOff) : t.lastMessage;
+        if (t.phase == songs::TransferPhase::Receiving && t.bytesTotal > 0) {
+            char pbuf[128];
+            std::snprintf(pbuf, sizeof pbuf, "Receiving %u%% (%s / %s)", t.percent(),
+                          install::Manager::formatBytes(t.bytesReceived).c_str(),
+                          install::Manager::formatBytes(t.bytesTotal).c_str());
+            statusLine = pbuf;
+        }
+        int msgCol = t.lastWasError ? red
+                     : (t.phase == songs::TransferPhase::Installed ? green
+                        : (busy ? amber : ink));
+        drawText(statusLine, 240, 356, 748, msgCol, 0.90f);
+
+        // Progress bar
+        unsigned pct = (t.phase == songs::TransferPhase::Installed) ? 100u : t.percent();
+        SDL_Rect track{236, 396, 756, 22};
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 45);
+        SDL_RenderFillRect(renderer, &track);
+        SDL_SetRenderDrawColor(renderer, 33, 29, 25, 180);
+        SDL_RenderDrawRect(renderer, &track);
+        int fillW = int((752u * pct) / 100u);
+        if (fillW > 0) {
+            SDL_Rect fill{238, 398, fillW, 18};
+            SDL_SetRenderDrawColor(renderer, t.lastWasError ? 157 : 36, t.lastWasError ? 32 : 107,
+                                   t.lastWasError ? 29 : 53, 235);
+            SDL_RenderFillRect(renderer, &fill);
+        }
+
+        if (t.installedCount > 0) {
+            char ibuf[128];
+            std::snprintf(ibuf, sizeof ibuf, "Installed this session: %u   |   Last: %s - %s",
+                          t.installedCount, t.lastTitle.c_str(), t.lastArtist.c_str());
+            drawText(ibuf, 240, 430, 748, green, 0.84f);
+        }
+
+        // Stop Server & Back button
+        put(A::selected, 416, 478, 396, 48, -0.5);
+        put(A::pick, 398, 486, 30, 30, 8);
+        const char *stopLbl = app::text(K::songStopBtn);
+        int tw = measureText(stopLbl, 0.92f);
+        drawText(stopLbl, 416 + std::max(14, (396 - tw) / 2), 490, 372, paper, 0.92f);
+        return;
+    }
+
+    // Submode 0: Song Library + Details + Actions
+    label(K::songs, 236, 126, 360, ink, 38);
+    char countBuf[96];
+    std::snprintf(countBuf, sizeof countBuf, "%zu %s (%s)", data.library.songs.size(),
+                  data.library.songs.size() == 1 ? app::text(K::valPackage) : app::text(K::valPackages),
+                  install::Manager::formatBytes(data.library.totalSizeBytes).c_str());
+    drawText(countBuf, 614, 114, 376, red, 0.92f);
+    put(A::rule, 236, 152, 756, 7);
+
+    const size_t total = data.library.songs.size();
+    if (total == 0) {
+        drawText(app::text(K::songEmpty), 244, 240, 740, ink, 1.0f);
+        drawText(app::text(K::songTransferNote), 244, 282, 740, amber, 0.88f);
+    } else {
+        constexpr size_t kVisible = 6;
+        size_t sel = std::min(static_cast<size_t>(std::max(0, nav.songIndex)), total - 1);
+        size_t first = 0;
+        if (sel >= kVisible) first = sel - kVisible + 1;
+        if (first + kVisible > total && total > kVisible) first = total - kVisible;
+        size_t count = std::min(kVisible, total - first);
+
+        int y = 166;
+        for (size_t i = 0; i < count; ++i) {
+            size_t idx = first + i;
+            const auto &s = data.library.songs[idx];
+            bool active = (idx == sel);
+            if (active) {
+                put(A::selected, 234, y - 2, 758, 36, -0.2);
+                put(A::pick, 206, y + 2, 28, 28, 8);
+            } else if ((i & 1) == 0) {
+                SDL_SetRenderDrawColor(renderer, 33, 29, 25, 18);
+                SDL_Rect stripe{236, y, 756, 32};
+                SDL_RenderFillRect(renderer, &stripe);
+            }
+            drawText(s.title, 246, y + 5, 340, active ? paper : ink, 0.88f);
+            drawText(s.artist, 596, y + 5, 250, active ? paper : red, 0.84f);
+            std::string sz = install::Manager::formatBytes(s.sizeBytes);
+            int szW = measureText(sz, 0.82f);
+            drawText(sz, 982 - szW, y + 6, 120, active ? paper : ink, 0.82f);
+            y += 35;
+        }
+
+        // Selected Song Details strip
+        const auto &cur = data.library.songs[sel];
+        put(A::rule, 236, 382, 756, 5);
+        char det1[160];
+        std::snprintf(det1, sizeof det1, "%s (%zu/%zu): %s - %s%s", app::text(K::songDetails),
+                      sel + 1, total, cur.title.c_str(), cur.artist.c_str(),
+                      cur.hasYear ? (" (" + cur.year + ")").c_str() : "");
+        drawText(det1, 240, 394, 748, ink, 0.84f);
+
+        char det2[180];
+        std::snprintf(det2, sizeof det2, "ID: %s  |  Folder: %s  |  %u %s  |  %s",
+                      cur.songId.c_str(), cur.dirName.c_str(), cur.fileCount,
+                      app::text(K::valFiles),
+                      (cur.hasChart && cur.hasAudio) ? "Chart + Audio" : "Incomplete");
+        drawText(det2, 240, 420, 748, red, 0.80f);
+    }
+
+    // Status message or controls hint
+    if (data.hasMessage && !data.messageText.empty()) {
+        int col = data.messageIsError ? red : (data.messageIsOk ? green : amber);
+        drawText(data.messageText, 240, 448, 748, col, 0.84f);
+    } else {
+        drawText(app::text(K::songHintNav), 240, 448, 748, ink, 0.80f);
+    }
+
+    // 4 Action buttons: Transfer Songs, Delete Song, Refresh, Back
+    const char *btnLabels[4] = {
+        app::text(K::songTransfer),
+        app::text(K::songDelete),
+        app::text(K::actRefresh),
+        app::text(K::back),
+    };
+    const int btnX[4] = {236, 466, 676, 848};
+    const int btnW[4] = {218, 198, 160, 144};
+    for (int i = 0; i < 4; ++i) {
+        bool active = (nav.songsAction == i);
+        if (active) {
+            put(A::selected, btnX[i], 480, btnW[i], 48, -0.5);
+            put(A::pick, btnX[i] - 18, 488, 30, 30, 8);
+        } else {
+            SDL_Rect box{btnX[i], 484, btnW[i], 40};
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
+            SDL_RenderFillRect(renderer, &box);
+            SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
+            SDL_RenderDrawRect(renderer, &box);
+        }
+        int tw = measureText(btnLabels[i], 0.86f);
+        int tx = btnX[i] + std::max(10, (btnW[i] - tw) / 2);
+        drawText(btnLabels[i], tx, 493, btnW[i] - 18, active ? paper : ink, 0.86f);
+    }
+}
+
 void View::draw(const Navigation &nav, K status, bool checking, const StatusViewData *statusData,
-                const SettingsViewData *settingsData) {
+                const SettingsViewData *settingsData, const SongsViewData *songsData) {
     SDL_SetRenderDrawColor(renderer, 22, 21, 20, 255);
     SDL_RenderClear(renderer);
     put(A::bg, 0, 0);
@@ -545,7 +759,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
     bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
-    bool soon = nav.selected >= 3 && nav.selected <= 6;
+    bool soon = nav.selected >= 4 && nav.selected <= 6;
 
     A badge = soon         ? A::update_yellow
               : verifying  ? A::update_yellow
@@ -608,7 +822,8 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         label(key, x + 43, 685, width, paper);
     };
     bool canLaunch = (valid || unverified);
-    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 || nav.selected == 2)
+    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 ||
+        nav.selected == 2 || nav.selected == 3)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
              401, 131);
     hint(A::button_b, K::back, 589, 100);
@@ -625,6 +840,10 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         }
         if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 2 && settingsData) {
             drawSettingsModal(nav, *settingsData);
+            return;
+        }
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 3 && songsData) {
+            drawCustomSongsModal(nav, *songsData);
             return;
         }
         put(A::panel, 284, 83, 712, 488, -1);

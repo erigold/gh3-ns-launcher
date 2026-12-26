@@ -129,7 +129,55 @@ int main() {
     n.step({}, 1035);
     check(n.step(a, 1040) == Intent::none && !n.detail);
 
+    // Phase 5: Custom Songs library, delete confirm (default Cancel + Confirm), and Transfer server
+    n.step({}, 1045);
+    n.selected = 3;
+    check(n.step(a, 1050, false, 3) == Intent::openSongs && n.detail &&
+          n.songsMode == SongsSubmode::library && n.songIndex == 0 && n.songsAction == 0);
+    n.step({}, 1055);
+    // Navigate down in song list
+    n.step(downOnly, 1060, false, 3);
+    check(n.songIndex == 1);
+    n.step({}, 1065);
+    // Enter Transfer Songs (action 0) and stop with B
+    check(n.step(a, 1070, false, 3) == Intent::songsStartTransfer &&
+          n.songsMode == SongsSubmode::transfer);
+    n.step({}, 1075);
+    check(n.step(back, 1080, false, 3) == Intent::songsStopTransfer &&
+          n.songsMode == SongsSubmode::library && n.detail);
+    n.step({}, 1085);
+    // Move to Delete Song (action 1), open confirm -> Cancel is default (0) -> A cancels safely
+    n.step(right, 1090, false, 3);
+    check(n.songsAction == 1);
+    n.step({}, 1095);
+    check(n.step(a, 1100, false, 3) == Intent::none &&
+          n.songsMode == SongsSubmode::deleteConfirm && n.deleteConfirmBtn == 0);
+    n.step({}, 1105);
+    check(n.step(a, 1110, false, 3) == Intent::none && n.songsMode == SongsSubmode::library);
+    n.step({}, 1115);
+    // Open confirm again, move right to Confirm Delete (1), press A -> songsDeleteConfirm
+    check(n.step(a, 1120, false, 3) == Intent::none &&
+          n.songsMode == SongsSubmode::deleteConfirm && n.deleteConfirmBtn == 0);
+    n.step({}, 1125);
+    n.step(right, 1130, false, 3);
+    check(n.deleteConfirmBtn == 1);
+    n.step({}, 1135);
+    check(n.step(a, 1140, false, 3) == Intent::songsDeleteConfirm &&
+          n.songsMode == SongsSubmode::library);
+    n.step({}, 1145);
+    // Refresh action (2)
+    n.step(right, 1150, false, 3);
+    check(n.songsAction == 2);
+    n.step({}, 1155);
+    check(n.step(a, 1160, false, 3) == Intent::songsRefresh);
+    n.step({}, 1165);
+    // Back action (3) exits Custom Songs modal
+    n.step(right, 1170, false, 3);
+    check(n.songsAction == 3);
+    n.step({}, 1175);
+    check(n.step(a, 1180, false, 3) == Intent::none && !n.detail);
+
     Input plus;
     plus.quit = true;
-    check(n.step(plus, 1100) == Intent::exit);
+    check(n.step(plus, 1200) == Intent::exit);
 }

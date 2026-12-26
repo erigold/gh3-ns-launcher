@@ -114,6 +114,64 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_p42_lang_selector.bmp").c_str()))
         return 3;
 
+    // Phase 5 Custom Songs Manager previews (Library, Delete Confirm, Transfer Server)
+    ui::SongsViewData songsData;
+    songsData.loaded = true;
+    auto addSampleSong = [&](const char *dir, const char *id, const char *title, const char *artist,
+                             const char *year, uint64_t sz) {
+        songs::SongEntry e;
+        e.dirName = dir;
+        e.songId = id;
+        e.title = title;
+        e.artist = artist;
+        e.year = year;
+        e.hasTitle = e.hasArtist = e.hasYear = e.hasMetadata = e.hasChart = e.hasAudio = true;
+        e.sizeBytes = sz;
+        e.fileCount = 9;
+        songsData.library.totalSizeBytes += sz;
+        songsData.library.songs.push_back(std::move(e));
+    };
+    addSampleSong("ch_americanidio_9418831b", "ch_americanidio_9418831b", "American Idiot", "Green Day", "2004", 9437184);
+    addSampleSong("ch_givingintoth_7572b37b", "ch_givingintoth_7572b37b", "Giving In To The Love", "AURORA", "2022", 4393000);
+    addSampleSong("ch_lacanciondeg_781365ff", "ch_lacanciondeg_781365ff", "La Cancion De Gary", "Bob Esponja", "2009", 2234000);
+    addSampleSong("ch_rosapastel_2d6722b9", "ch_rosapastel_2d6722b9", "Rosa Pastel", "Belanova", "2006", 4624000);
+    addSampleSong("custom_test_02", "dlc999002", "Second Synth Jam", "GH3 Custom Band", "2026", 1006000);
+    addSampleSong("custom_test_01", "dlc999001", "Switch Test Riff", "GH3 Custom Synth", "2026", 1080000);
+    addSampleSong("ch_wewillrockyo_138fedc9", "ch_wewillrockyo_138fedc9", "We Will Rock You", "Queen", "1977", 12163000);
+
+    nav.selected = 3;
+    nav.detail = true;
+    nav.songsMode = ui::SongsSubmode::library;
+    nav.songIndex = 0;
+    nav.songsAction = 0;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/22_songs_library.bmp").c_str()))
+        return 3;
+
+    nav.songsMode = ui::SongsSubmode::deleteConfirm;
+    nav.deleteConfirmBtn = 0;
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/23_songs_delete_confirm.bmp").c_str()))
+        return 3;
+
+    nav.songsMode = ui::SongsSubmode::transfer;
+    songsData.transfer.running = true;
+    songsData.transfer.phase = songs::TransferPhase::Receiving;
+    songsData.transfer.ipAddress = "192.168.1.43";
+    songsData.transfer.port = 8080;
+    songsData.transfer.sessionCode = "482913";
+    songsData.transfer.bytesReceived = 640000;
+    songsData.transfer.bytesTotal = 1600000;
+    songsData.transfer.installedCount = 1;
+    songsData.transfer.lastTitle = "Synthetic Riff";
+    songsData.transfer.lastArtist = "Synth Unit";
+    v.draw(nav, app::Key::ready, false, &readyData, &setData, &songsData);
+    SDL_RenderPresent(v.renderer);
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/24_songs_transfer.bmp").c_str()))
+        return 3;
+
     v.close();
     SDL_FreeSurface(surface);
 }

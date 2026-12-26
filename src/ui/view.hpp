@@ -4,6 +4,8 @@
 #include "install/manager.hpp"
 #include "navigation.hpp"
 #include "settings/manager.hpp"
+#include "songs/manager.hpp"
+#include "songs/transfer_server.hpp"
 #include <SDL.h>
 #include <string>
 #include <string_view>
@@ -38,6 +40,16 @@ struct SettingsViewData {
     bool hasPending() const { return loaded && !loadFailed && (draft != saved); }
 };
 
+struct SongsViewData {
+    bool loaded = false;
+    songs::LibraryResult library{};
+    songs::TransferStatus transfer{};
+    bool hasMessage = false;
+    bool messageIsError = false;
+    bool messageIsOk = false;
+    std::string messageText;
+};
+
 struct View {
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
@@ -46,7 +58,8 @@ struct View {
     bool load(const unsigned char *data, size_t length);
     void draw(const Navigation &nav, app::Key status, bool checking = false,
               const StatusViewData *statusData = nullptr,
-              const SettingsViewData *settingsData = nullptr);
+              const SettingsViewData *settingsData = nullptr,
+              const SongsViewData *songsData = nullptr);
     void close();
     ~View() { close(); }
     View() = default;
@@ -61,5 +74,6 @@ struct View {
     void drawInstallStatusModal(const Navigation &nav, app::Key status,
                                 const StatusViewData &data);
     void drawSettingsModal(const Navigation &nav, const SettingsViewData &data);
+    void drawCustomSongsModal(const Navigation &nav, const SongsViewData &data);
 };
 } // namespace ui

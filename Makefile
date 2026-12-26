@@ -16,6 +16,7 @@ ENTRY ?= src/platform/switch/main.cpp
 APP := $(OUT)/gh3-ns-launcher
 INSTALL_HDRS := src/install/sha256.hpp src/install/paths.hpp src/install/manifest.hpp src/install/filesystem.hpp src/install/manager.hpp src/install/worker.hpp
 SETTINGS_HDRS := src/settings/toml.hpp src/settings/storage.hpp src/settings/manager.hpp
+SONGS_HDRS := src/songs/pak_metadata.hpp src/songs/zip_extract.hpp src/songs/manager.hpp src/songs/transfer_server.hpp
 .PHONY: all audit
 all: $(APP).nro
 	python3 tools/check.py $<
@@ -26,7 +27,7 @@ $(OUT)/catalog.hpp: resources/i18n/en.json tools/catalog.py | $(OUT)
 	python3 tools/catalog.py $< $@
 $(OUT)/art.hpp: tools/pack.py tools/art.py $(OUT)/catalog.hpp $(wildcard resources/fonts/*.ttf) $(wildcard $(ASSETS)/0[1-8]*/*.png) | $(OUT)
 	$(PYTHON) -B tools/pack.py "$(ASSETS)" $(OUT)
-$(APP).elf: src/ui/view.cpp src/ui/pack.S src/ui/view.hpp src/ui/navigation.hpp $(OUT)/art.hpp src/app/core.cpp src/install/manager.cpp src/settings/manager.cpp $(INSTALL_HDRS) $(SETTINGS_HDRS) $(ENTRY) src/app/core.hpp $(OUT)/catalog.hpp Makefile
+$(APP).elf: src/ui/view.cpp src/ui/pack.S src/ui/view.hpp src/ui/navigation.hpp $(OUT)/art.hpp src/app/core.cpp src/install/manager.cpp src/settings/manager.cpp src/songs/manager.cpp src/songs/transfer_server.cpp $(INSTALL_HDRS) $(SETTINGS_HDRS) $(SONGS_HDRS) $(ENTRY) src/app/core.hpp $(OUT)/catalog.hpp Makefile
 	$(CXX) $(FLAGS) -isystem $(PORT)/include/SDL2 -isystem $(PORT)/include $(filter %.cpp %.S,$^) \
 	 -L$(PORT)/lib -lSDL2 -lEGL -lglapi -ldrm_nouveau -lz $(LIBS) -o $@
 $(APP).nacp: Makefile | $(OUT)

@@ -2,6 +2,8 @@
 #include "install/manager.hpp"
 #include "install/worker.hpp"
 #include "settings/manager.hpp"
+#include "songs/manager.hpp"
+#include "songs/transfer_server.hpp"
 #include "ui/view.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -72,11 +74,29 @@ struct Switch final : Services {
     install::VerificationWorker worker;
     settings::PosixSettingsFs settingsFs;
     settings::SettingsManager settingsMgr{settingsFs};
+    songs::PosixSongFs songFs;
+    songs::SongManager songMgr{songFs};
+    songs::TransferServer transferServer{songMgr};
     ui::StatusViewData statusData{};
     ui::SettingsViewData settingsData{};
+    ui::SongsViewData songsData{};
     std::string settingsBaselineSha;
+    std::string userRootOverride;
+    std::string nroOverride;
+    install::DiscoveryConfig discoveryCfg{};
+
+    void configureOverrides(const std::string &userRoot, const std::string &nroPath) {
+        if (!userRoot.empty() && install::isValidRootPath(userRoot)) {
+            userRootOverride = install::normalizeRootPath(userRoot);
+            songMgr.setUserRoot(userRootOverride);
+        }
+        if (!nroPath.empty() && install::isSafeExecutablePath(nroPath)) {
+            nroOverride = nroPath;
+        }
+    }
 
     bool close() {
+        transferServer.stop();
         worker.stopAndJoin();
         view.close();
         for (auto &s : view.sprites)
@@ -90,17 +110,36 @@ struct Switch final : Services {
 
     Key inspect() override {
         if (!statusData.hasReport) {
-            statusData.report = manager.discover();
+            statusData.report = manager.discover(discoveryCfg);
             statusData.hasReport = true;
         }
         return mapStateToCoreKey(statusData.report);
     }
 
     uint32_t queue(const char *path, const char *argv) override {
-        if (!install::isSafeExecutablePath(path) || std::strcmp(path, target) != 0)
+        std::string targetPath = nroOverride.empty() ? std::string(path) : nroOverride;
+        if (!install::isSafeExecutablePath(targetPath)) {
             return 1;
+        }
+        if (nroOverride.empty() && std::strcmp(path, target) != 0) {
+            return 1;
+        }
         if (!close())
             return 1;
+        if (!userRootOverride.empty()) {
+            char args[1024];
+            const char *sdUser = userRootOverride.compare(0, 5, "sdmc:") == 0
+                                     ? userRootOverride.c_str() + 5
+                                     : userRootOverride.c_str();
+            int n = snprintf(args, sizeof args,
+                             "%s --game_data_root=/switch/gh3-nx/game --user_data_root=%s"
+                             " --cache_root=/switch/p41-a1/cache --gh3_switch_gpu_boost=false"
+                             " --switch_gpu_mhz=0 --input_guitar_alt=false --input_xbox_layout=false"
+                             " --log_file=%s/nextload-gh3.log",
+                             targetPath.c_str(), sdUser, userRootOverride.c_str());
+            if (n < 0 || n >= int(sizeof args)) return 1;
+            return envSetNextLoad(targetPath.c_str(), args);
+        }
 #ifdef MEASURE
         // Private test build only. Use the nxlink sender and fresh output paths.
         const auto *ip = reinterpret_cast<const unsigned char *>(&__nxlink_host);
@@ -150,6 +189,7 @@ struct Metrics {
     u64 init = 0, load = 0, ready = 0, idleStart = 0, ticks = 0;
     u64 discoveryUs = 0, verifyUs = 0, cancelUs = 0;
     u64 settingsLoadUs = 0, settingsApplyUs = 0, settingsRestoreUs = 0;
+    u64 songScanUs = 0, songDeleteUs = 0, songTransferMs = 0;
     double cpu = -1;
 
     void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
@@ -216,6 +256,9 @@ struct Metrics {
                discoveryUs / 1e3, verifyUs / 1e3, cancelUs / 1e3);
         printf("  %s   %.2f / %.2f / %.2f\n", text(Key::statSettingsIo),
                settingsLoadUs / 1e3, settingsApplyUs / 1e3, settingsRestoreUs / 1e3);
+        printf("  %s   %.2f / %.2f / %llu\n", text(Key::statSongsIo),
+               songScanUs / 1e3, songDeleteUs / 1e3,
+               static_cast<unsigned long long>(songTransferMs));
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
                ready / 1e3);
         printf("  %s   %.2f / %.2f\n", text(Key::memory), heap / 1048576., mem / 1048576.);
@@ -258,12 +301,21 @@ Key statusOf(const Core &core) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     const auto start = now();
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
     Switch platform;
+    std::string cliUserRoot, cliNro;
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && std::strncmp(argv[i], "--user-root=", 12) == 0) {
+            cliUserRoot = argv[i] + 12;
+        } else if (argv[i] && std::strncmp(argv[i], "--nro=", 6) == 0) {
+            cliNro = argv[i] + 6;
+        }
+    }
+    platform.configureOverrides(cliUserRoot, cliNro);
     Core core(platform);
     static Metrics metrics;
     ui::Navigation nav;
@@ -280,7 +332,8 @@ int main() {
     metrics.load = now() - start - metrics.init;
 
     auto present = [&](bool checking) {
-        v.draw(nav, statusOf(core), checking, &platform.statusData, &platform.settingsData);
+        v.draw(nav, statusOf(core), checking, &platform.statusData, &platform.settingsData,
+               &platform.songsData);
         SDL_RenderPresent(v.renderer);
     };
 
@@ -289,7 +342,7 @@ int main() {
     {
         u64 t0 = now();
         platform.settingsMgr.recoverIfNeeded();
-        platform.statusData.report = platform.manager.discover();
+        platform.statusData.report = platform.manager.discover(platform.discoveryCfg);
         platform.statusData.hasReport = true;
         metrics.discoveryUs = now() - t0;
     }
@@ -299,6 +352,33 @@ int main() {
     u64 cancelStartUs = 0;
     bool preLaunchPending = false;
     bool workerDiscoverOnly = false;
+    unsigned lastTransferInstalledCount = 0;
+
+    auto refreshSongsLibrary = [&](bool keepMessage) {
+        if (platform.userRootOverride.empty() && platform.statusData.hasReport &&
+            !platform.statusData.report.userRootPath.empty()) {
+            platform.songMgr.setUserRoot(platform.statusData.report.userRootPath);
+        }
+        u64 t0 = now();
+        platform.songsData.library = platform.songMgr.listSongs();
+        metrics.songScanUs = now() - t0;
+        platform.songsData.loaded = true;
+        if (platform.songsData.library.songs.empty()) {
+            nav.songIndex = 0;
+        } else if (nav.songIndex >= int(platform.songsData.library.songs.size())) {
+            nav.songIndex = int(platform.songsData.library.songs.size()) - 1;
+        }
+        if (!keepMessage) {
+            platform.songsData.hasMessage = false;
+            platform.songsData.messageIsError = false;
+            platform.songsData.messageIsOk = false;
+            platform.songsData.messageText.clear();
+        }
+        if (platform.statusData.hasReport) {
+            platform.statusData.report.customSongPackages =
+                static_cast<unsigned>(platform.songsData.library.songs.size());
+        }
+    };
 
     auto loadSettingsState = [&]() {
         const auto caps = platform.statusData.hasReport && platform.statusData.report.nroHashed
@@ -352,7 +432,7 @@ int main() {
         workerStartUs = now();
         cancelStartUs = 0;
         workerDiscoverOnly = false;
-        if (platform.worker.start(platform.manager)) {
+        if (platform.worker.start(platform.manager, platform.discoveryCfg)) {
             platform.statusData.verifying = true;
             platform.statusData.preLaunchVerifying = forLaunch;
             preLaunchPending = forLaunch;
@@ -370,7 +450,7 @@ int main() {
         workerStartUs = now();
         cancelStartUs = 0;
         workerDiscoverOnly = true;
-        if (platform.worker.startDiscover(platform.manager)) {
+        if (platform.worker.startDiscover(platform.manager, platform.discoveryCfg)) {
             platform.statusData.verifying = true;
             platform.statusData.progress = platform.worker.progress();
         }
@@ -435,6 +515,18 @@ int main() {
             }
         }
 
+        // Poll wireless transfer server status while active
+        if (platform.transferServer.isRunning()) {
+            platform.songsData.transfer = platform.transferServer.status();
+            if (platform.songsData.transfer.lastTransferMs > 0) {
+                metrics.songTransferMs = platform.songsData.transfer.lastTransferMs;
+            }
+            if (platform.songsData.transfer.installedCount != lastTransferInstalledCount) {
+                lastTransferInstalledCount = platform.songsData.transfer.installedCount;
+                refreshSongsLibrary(true);
+            }
+        }
+
         padUpdate(&pad);
         auto b = padGetButtons(&pad);
         auto stick = padGetStickPos(&pad, 0);
@@ -443,13 +535,20 @@ int main() {
         int oldAct = nav.statusAction;
         int oldSRow = nav.settingsRow;
         int oldSAct = nav.settingsAction;
+        int oldSong = nav.songIndex;
+        int oldSongAct = nav.songsAction;
         auto action = nav.step(
             {padIsConnected(&pad), bool(b & HidNpadButton_Up), bool(b & HidNpadButton_Down),
              bool(b & HidNpadButton_Left), bool(b & HidNpadButton_Right),
              bool(b & HidNpadButton_A), bool(b & HidNpadButton_B), bool(b & HidNpadButton_Plus),
              bool(b & HidNpadButton_X), bool(b & HidNpadButton_Y), stick.y, stick.x},
-            before / 1000, platform.statusData.verifying);
+            before / 1000, platform.statusData.verifying,
+            int(platform.songsData.library.songs.size()));
 
+        if (!nav.connected && platform.transferServer.isRunning()) {
+            platform.transferServer.stop();
+            platform.songsData.transfer = platform.transferServer.status();
+        }
         if (!nav.connected && preLaunchPending) {
             cancelVerification();
         }
@@ -458,11 +557,13 @@ int main() {
         }
 
         if (action == ui::Intent::exit) {
+            platform.transferServer.stop();
             cancelVerification();
             core.handle(Action::quit);
             break;
         }
         if (action == ui::Intent::stats) {
+            platform.transferServer.stop();
             cancelVerification();
             metrics.display(pad, platform, false);
             return 0;
@@ -474,8 +575,54 @@ int main() {
         } else if (action == ui::Intent::refresh) {
             startAsyncRefresh();
             if (nav.detail && nav.selected == 2) loadSettingsState();
+            if (nav.detail && nav.selected == 3) refreshSongsLibrary(false);
         } else if (action == ui::Intent::openSettings) {
             loadSettingsState();
+        } else if (action == ui::Intent::openSongs || action == ui::Intent::songsRefresh) {
+            refreshSongsLibrary(false);
+        } else if (action == ui::Intent::songsStartTransfer) {
+            if (platform.userRootOverride.empty() && platform.statusData.hasReport &&
+                !platform.statusData.report.userRootPath.empty()) {
+                platform.songMgr.setUserRoot(platform.statusData.report.userRootPath);
+            }
+            lastTransferInstalledCount = 0;
+            songs::TransferConfig tcfg{};
+            tcfg.bindLoopbackOnly = false;
+            tcfg.preferredPort = 8080;
+            bool ok = platform.transferServer.start(tcfg);
+            platform.songsData.transfer = platform.transferServer.status();
+            if (!ok) {
+                platform.songsData.hasMessage = true;
+                platform.songsData.messageIsError = true;
+                platform.songsData.messageIsOk = false;
+                platform.songsData.messageText = platform.songsData.transfer.lastMessage.empty()
+                                                     ? app::text(Key::songServerErr)
+                                                     : platform.songsData.transfer.lastMessage;
+            }
+        } else if (action == ui::Intent::songsStopTransfer) {
+            platform.transferServer.stop();
+            platform.songsData.transfer = platform.transferServer.status();
+            refreshSongsLibrary(false);
+        } else if (action == ui::Intent::songsDeleteConfirm) {
+            if (nav.songIndex >= 0 &&
+                size_t(nav.songIndex) < platform.songsData.library.songs.size()) {
+                std::string targetDir =
+                    platform.songsData.library.songs[size_t(nav.songIndex)].dirName;
+                u64 t0 = now();
+                auto dres = platform.songMgr.deleteSong(targetDir);
+                metrics.songDeleteUs = now() - t0;
+                refreshSongsLibrary(true);
+                platform.songsData.hasMessage = true;
+                if (dres.error == songs::SongError::Ok) {
+                    platform.songsData.messageIsError = false;
+                    platform.songsData.messageIsOk = true;
+                    platform.songsData.messageText = app::text(Key::songDelOk);
+                } else {
+                    platform.songsData.messageIsError = true;
+                    platform.songsData.messageIsOk = false;
+                    platform.songsData.messageText = songs::SongManager::errorLabel(dres.error);
+                }
+            }
         } else if (action == ui::Intent::settingsToggle) {
             auto &sd = platform.settingsData;
             if (!sd.loadFailed) {
@@ -557,6 +704,7 @@ int main() {
                 sd.messageKey = mapSettingsErrorKey(res.error);
             }
         } else if (action == ui::Intent::launch) {
+            platform.transferServer.stop();
             auto st = statusOf(core);
             bool launchEligible = (st == Key::ready || st == Key::checking);
             if (launchEligible) {
@@ -573,10 +721,12 @@ int main() {
         if (!metrics.ready && nav.connected)
             metrics.ready = end - start;
         bool moved = (oldSel != nav.selected || oldAct != nav.statusAction ||
-                      oldSRow != nav.settingsRow || oldSAct != nav.settingsAction);
+                      oldSRow != nav.settingsRow || oldSAct != nav.settingsAction ||
+                      oldSong != nav.songIndex || oldSongAct != nav.songsAction);
         metrics.frame(end,
                       nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
-                      moved ? before : 0, platform.statusData.verifying);
+                      moved ? before : 0,
+                      platform.statusData.verifying || platform.transferServer.isRunning());
     }
     return platform.close() ? 0 : 1;
 }

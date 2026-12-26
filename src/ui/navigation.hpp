@@ -21,6 +21,16 @@ enum class Intent {
     settingsApply,
     settingsDiscard,
     settingsRestore,
+    openSongs,
+    songsRefresh,
+    songsStartTransfer,
+    songsStopTransfer,
+    songsDeleteConfirm,
+};
+enum class SongsSubmode {
+    library = 0,
+    deleteConfirm = 1,
+    transfer = 2,
 };
 struct Navigation {
     int selected = 0;
@@ -28,11 +38,16 @@ struct Navigation {
     int settingsRow = 0;    // Settings: 0=Whammy, 1=StarPower, 2=Strumming, 3=Language, 4=Actions
     int settingsAction = 0; // Settings Action row: 0=Apply, 1=Discard, 2=Restore, 3=Back
     int lastToggleDir = 1;  // -1 when toggled Left, +1 when toggled Right or A
+    SongsSubmode songsMode = SongsSubmode::library;
+    int songIndex = 0;       // Selected song index in library
+    int songsAction = 0;     // 0=Transfer, 1=Delete, 2=Refresh, 3=Back
+    int deleteConfirmBtn = 0; // 0=Cancel (safe default), 1=Confirm Delete
     bool detail = false, connected = false;
-    Intent step(Input in, uint64_t ms, bool verifying = false) {
+    Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0) {
         if (!in.connected) {
             connected = false;
             detail = false;
+            songsMode = SongsSubmode::library;
             direction = 0;
             hDirection = 0;
             return Intent::none;
@@ -53,13 +68,28 @@ struct Navigation {
         if (in.quit && !prev.quit)
             return Intent::exit;
         if (in.back && !prev.back) {
+            if (detail && selected == 3) {
+                if (songsMode == SongsSubmode::deleteConfirm) {
+                    songsMode = SongsSubmode::library;
+                    deleteConfirmBtn = 0;
+                    return Intent::none;
+                }
+                if (songsMode == SongsSubmode::transfer) {
+                    songsMode = SongsSubmode::library;
+                    return Intent::songsStopTransfer;
+                }
+            }
             detail = false;
             return Intent::none;
         }
         if (in.stats && !prev.stats)
             return Intent::stats;
-        if (in.refresh && !prev.refresh)
+        if (in.refresh && !prev.refresh) {
+            if (detail && selected == 3 && songsMode == SongsSubmode::library) {
+                return Intent::songsRefresh;
+            }
             return Intent::refresh;
+        }
         if (!detail && dir && (direction != dir || ms >= repeat)) {
             selected = (selected + dir + 8) % 8;
             repeat = ms + (direction == dir ? 130 : 370);
@@ -85,6 +115,25 @@ struct Navigation {
                 }
             }
         }
+        if (detail && selected == 3) {
+            if (songsMode == SongsSubmode::library) {
+                if (songCount > 0 && dir && (direction != dir || ms >= repeat)) {
+                    songIndex = (songIndex + dir + songCount) % songCount;
+                    repeat = ms + (direction == dir ? 130 : 370);
+                } else if (songCount <= 0) {
+                    songIndex = 0;
+                }
+                if (hdir && (hDirection != hdir || ms >= hRepeat)) {
+                    songsAction = (songsAction + hdir + 4) % 4;
+                    hRepeat = ms + (hDirection == hdir ? 130 : 370);
+                }
+            } else if (songsMode == SongsSubmode::deleteConfirm) {
+                if (hdir && (hDirection != hdir || ms >= hRepeat)) {
+                    deleteConfirmBtn = (deleteConfirmBtn + hdir + 2) % 2;
+                    hRepeat = ms + (hDirection == hdir ? 130 : 370);
+                }
+            }
+        }
         direction = dir;
         hDirection = hdir;
         if (!dir && !hdir && !in.up && !in.down && !in.left && !in.right &&
@@ -96,6 +145,13 @@ struct Navigation {
                     settingsRow = 0;
                     settingsAction = 0;
                     return Intent::openSettings;
+                }
+                if (selected == 3) {
+                    songsMode = SongsSubmode::library;
+                    songIndex = 0;
+                    songsAction = 0;
+                    deleteConfirmBtn = 0;
+                    return Intent::openSongs;
                 }
             } else if (selected == 0) {
                 return Intent::launch;
@@ -114,6 +170,34 @@ struct Navigation {
                 if (settingsAction == 1) return Intent::settingsDiscard;
                 if (settingsAction == 2) return Intent::settingsRestore;
                 detail = false;
+            } else if (selected == 3) {
+                if (songsMode == SongsSubmode::library) {
+                    if (songsAction == 0) {
+                        songsMode = SongsSubmode::transfer;
+                        return Intent::songsStartTransfer;
+                    }
+                    if (songsAction == 1) {
+                        if (songCount > 0) {
+                            songsMode = SongsSubmode::deleteConfirm;
+                            deleteConfirmBtn = 0; // Cancel selected by default
+                        }
+                        return Intent::none;
+                    }
+                    if (songsAction == 2) return Intent::songsRefresh;
+                    detail = false;
+                } else if (songsMode == SongsSubmode::deleteConfirm) {
+                    if (deleteConfirmBtn == 1) {
+                        songsMode = SongsSubmode::library;
+                        deleteConfirmBtn = 0;
+                        return Intent::songsDeleteConfirm;
+                    }
+                    songsMode = SongsSubmode::library;
+                    deleteConfirmBtn = 0;
+                    return Intent::none;
+                } else if (songsMode == SongsSubmode::transfer) {
+                    songsMode = SongsSubmode::library;
+                    return Intent::songsStopTransfer;
+                }
             }
         }
         return Intent::none;

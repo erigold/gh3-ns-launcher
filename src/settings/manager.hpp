@@ -1,5 +1,6 @@
 #pragma once
 #include "install/manifest.hpp"
+#include "install/paths.hpp"
 #include "settings/storage.hpp"
 #include "settings/toml.hpp"
 #include <cstdint>
@@ -102,6 +103,12 @@ public:
 
     void setCapabilities(const install::BuildCapabilities& caps) { config_.capabilities = caps; }
     const install::BuildCapabilities& capabilities() const { return config_.capabilities; }
+    void setInstallRoot(const std::string& root) {
+        if (!install::isValidRootPath(root)) return;
+        std::string norm = install::normalizeRootPath(root);
+        config_.installRoot = norm;
+        config_.configPath = norm + "/gh3.toml";
+    }
 
     // Transactional apply: detect external modification, verify free space, create/verify
     // backup, write journal, stage & sync temp, replace safely, verify SHA-256, rollback on fault.

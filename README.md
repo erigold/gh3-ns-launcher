@@ -1,17 +1,19 @@
 # GH3-NS Launcher
 
-English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437 and
-the tested Multi5 revision. See [Phase 4](docs/PHASE_4.md),
-[Phase 3](docs/PHASE_3.md), [Phase 2](docs/PHASE_2.md), and the independent
+English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437,
+Candidate A+B (`0.5.0-p42-candidate`), and the tested Multi5 revision. See
+[Phase 5](docs/PHASE_5.md), [Phase 4.2](docs/PHASE_4_2.md),
+[Phase 4](docs/PHASE_4.md), [Phase 3](docs/PHASE_3.md),
+[Phase 2](docs/PHASE_2.md), and the independent
 [save-language compatibility report](docs/SAVE_LANGUAGE_COMPATIBILITY.md).
 The game, installer, reference image, private UI art and telemetry are excluded
-from Git. This repository has no update or download feature.
+from Git. This repository has no internet update or download feature.
 
 ## Run
 
 Open hbmenu in Application Mode. Run the standalone NRO from its own folder
 or use NetLoader. Fast installation discovery runs at startup (~0.7 s) and
-release held controls.
+releases held controls.
 
 * D-pad or left stick moves the yellow pick. Hold to repeat.
 * A opens a panel. Launch Game requires a second, separate A press and runs
@@ -19,20 +21,31 @@ release held controls.
 * Inside Installation Status, Left/Right selects Verify Installation (or
   Cancel Verification while running), Refresh, or Back.
 * Inside Settings, Up/Down selects Motion Whammy, Motion Star Power,
-  Strumming Mode (Controller; Joy-Con Motion blocked in 0.5.0-69d4437),
-  Game Language (read-only, temporarily disabled), or the action bar
-  (Apply Changes, Discard Changes, Restore Previous, Back). Changes remain
-  in memory until explicitly applied with SHA-256 verified backup and journal.
-* B returns to the main menu without auto-saving. X runs async Refresh.
+  Strumming Mode (Controller; Joy-Con Motion not in 0.5.0), Game Language
+  (editable only on verified Candidate A+B; read-only on 0.5.0-69d4437), or
+  the action bar (Apply Changes, Discard Changes, Restore Previous, Back).
+  Changes remain in memory until explicitly applied with SHA-256 verified
+  backup and journal.
+* Inside Custom Songs, Up/Down selects an installed custom song package to
+  inspect its real PAK/QB metadata (title, artist, year, song ID, folder,
+  size, and chart/audio status), and Left/Right selects Transfer Songs,
+  Delete Song (permanent with confirmation), Refresh, or Back. Transfer Songs
+  starts a local LAN HTTP server protected by a temporary 6-digit session
+  code so converted `.zip` song packages can be uploaded from a browser and
+  validated before atomic installation; exiting stops the server immediately.
+* B returns to the previous view/main menu without auto-saving. X refreshes.
 * Y ends the graphics session and shows diagnostics. Plus exits.
 * Reconnect a missing controller and release buttons to resume safely.
 
 Installation Status inspects `sdmc:/switch/gh3-nx/` (plus bounded depth-1
 alternative detection under `sdmc:/switch/`) strictly read-only. Settings
-Manager writes only `input_guitar_alt` and `input_guitar_motion_physical` in
+Manager writes only authorized motion/language keys in
 `sdmc:/switch/gh3-nx/gh3.toml` using span-preserving TOML patching, SHA-256
 verified backups under `sdmc:/switch/gh3-ns-launcher/backups/`, journaling,
-and crash recovery. Never modifies saves, achievements, DLC, or `user_language`.
+and crash recovery. Custom Songs Manager operates strictly inside
+`gh3/0000000000000000/415607F7/00000002/` (staging transfers outside it in
+`.gh3ns_transfer_tmp/`) and relies on GH3-NS `SyncCatalog` to keep the merged
+catalog synchronized. Never modifies saves or achievements.
 
 ## Build and test
 

@@ -29,7 +29,11 @@ setRestoreShort setSavedBadge setUnsavedBadge setErrorBadge setPendingNote
 setCoupledNote setSavedOk setDiscardedOk setRestoredOk setStrumNotice setLangNotice
 setBackupReady setBackupAuto setNoChanges setErrNotFound setErrInvalidToml
 setErrExternal setErrSpace setErrBackup setErrWrite setErrRollback setErrNoBackup
-setErrConflict setErrRecovery setRecoveredOk statSettingsIo""".split()
+setErrConflict setErrRecovery setRecoveredOk statSettingsIo
+songEmpty songCount songDetails songTransfer songDelete songCancel songConfirmDel
+songDelTitle songDelWarn songDelOk songDelErr songNoSelect songServerOn
+songServerOff songServerBusy songUrlLabel songCodeLabel songProgLabel songStopBtn
+songHintNav songTransferNote songServerErr statSongsIo""".split()
 
 KEYS = SPRITE_KEYS + EXTRA_KEYS
 
