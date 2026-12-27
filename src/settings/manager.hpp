@@ -103,6 +103,7 @@ public:
 
     void setCapabilities(const install::BuildCapabilities& caps) { config_.capabilities = caps; }
     const install::BuildCapabilities& capabilities() const { return config_.capabilities; }
+    void setConfig(const SettingsConfig& config) { config_ = config; }
     void setInstallRoot(const std::string& root) {
         if (!install::isValidRootPath(root)) return;
         std::string norm = install::normalizeRootPath(root);

@@ -31,6 +31,10 @@ enum class Intent {
     updatesInstall,
     updatesRestart,
     updatesCancel,
+    backupInspect,
+    backupCreate,
+    backupRestore,
+    backupCancel,
     openAchievements,
     achievementsRefresh,
     achievementsFilter,
@@ -52,10 +56,17 @@ struct Navigation {
     int deleteConfirmBtn = 0; // 0=Cancel (safe default), 1=Confirm Delete
     int updatesAction = 0;   // Updates: 0=Check/Cancel, 1=Download&Install/Restart, 2=Back
     int achFilter = 0;       // Achievements: 0=All, 1=Unlocked, 2=Locked
+    int backupAction = 0;
+    bool backupConfirm = false, backupBusy = false;
     int achIndex = 0;        // Selected achievement index in filtered view
     bool detail = false, connected = false;
     Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0,
                 bool updating = false, bool restartReady = false, int achCount = 0) {
+        if (backupBusy) {
+            bool cancel = in.connected && in.back && !previous.back;
+            previous = in;
+            return cancel ? Intent::backupCancel : Intent::none;
+        }
         if (!in.connected) {
             connected = false;
             detail = false;
@@ -77,6 +88,27 @@ struct Navigation {
         }
         auto prev = previous;
         previous = in;
+        if (detail && selected == 6) {
+            if (in.back && !prev.back) {
+                if (!backupConfirm) detail = false;
+                backupConfirm = false;
+            } else if (!backupConfirm && hdir && !hDirection) {
+                backupAction = (backupAction + hdir + 3) % 3;
+            } else if (in.refresh && !prev.refresh && !backupConfirm) {
+                return Intent::backupInspect;
+            } else if (in.accept && !prev.accept && !hdir && !dir) {
+                if (backupAction == 2)
+                    detail = false;
+                else if (!backupConfirm)
+                    backupConfirm = true;
+                else {
+                    backupConfirm = false;
+                    return backupAction ? Intent::backupRestore : Intent::backupCreate;
+                }
+            }
+            hDirection = hdir;
+            return in.quit && !prev.quit ? Intent::exit : Intent::none;
+        }
         if (in.quit && !prev.quit)
             return Intent::exit;
         if (in.back && !prev.back) {
@@ -181,6 +213,11 @@ struct Navigation {
             in.accept && !prev.accept && !in.back) {
             if (!detail) {
                 detail = true;
+                if (selected == 6) {
+                    backupConfirm = false;
+                    backupAction = 0;
+                    return Intent::backupInspect;
+                }
                 if (selected == 1) statusAction = 0;
                 if (selected == 2) {
                     settingsRow = 0;

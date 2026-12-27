@@ -41,7 +41,11 @@ updNoInstall updUpToDate updAvailable updUnknownVer updUnableCheck
 updUnavailable updIncompatible updCancelled statUpdatesIo
 achTitle achFilterAll achFilterUnlocked achFilterLocked achLocked achUnlocked
 achNoData achEmptyFilter achHintNav achReadOnly achProgressUnknown
-statAchIo""".split()
+statAchIo statBackup
+bUser bLast bAvailable bNone bSave bAchievements bSettings bCreate bRestore bBack
+bDate bSize bVerified bInstall bWarn bWarn2 bDelete bReplace bFirst bConfirm bWork bCommit
+bReady bCreated bRestored bRecovered bCancel bSpace
+bInvalid bError bBlocked bIncompatible bChanged bCheck""".split()
 
 KEYS = SPRITE_KEYS + EXTRA_KEYS
 

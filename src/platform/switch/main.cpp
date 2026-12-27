@@ -1,4 +1,5 @@
 #include "achievements/manager.hpp"
+#include "backup/worker.hpp"
 #include "app/core.hpp"
 #include "install/manager.hpp"
 #include "install/worker.hpp"
@@ -73,6 +74,16 @@ Key mapSettingsErrorKey(settings::SettingsError err) {
 
 struct Switch final : Services {
     ui::View view;
+    backup::Worker backups;
+    std::string backupRoot() const {
+        if (userRootOverride.empty())
+            return nroOverride.empty() ? statusData.report.rootPath : std::string{};
+        auto root = userRootOverride.substr(0, userRootOverride.rfind('/'));
+        if (userRootOverride != root + "/gh3" ||
+            (nroOverride != root + "/gh3.nro" && nroOverride != root + "/gh3-nx.nro"))
+            return {};
+        return root;
+    }
     install::PosixReadOnlyFs fs;
     install::Manager manager{fs};
     install::VerificationWorker worker;
@@ -143,6 +154,7 @@ struct Switch final : Services {
     }
 
     bool close() {
+        backups.join();
         updateWorker.stopAndJoin();
         transferServer.stop();
         worker.stopAndJoin();
@@ -178,6 +190,7 @@ struct Switch final : Services {
     }
 
     uint32_t queue(const char *path, const char *argv) override {
+        if (backups.job.pending()) return 1;
         std::string targetPath = nroOverride.empty() ? std::string(path) : nroOverride;
         if (!install::isSafeExecutablePath(targetPath)) {
             return 1;
@@ -253,6 +266,7 @@ struct Metrics {
     u64 songScanUs = 0, songDeleteUs = 0, songTransferMs = 0;
     u64 updateCheckMs = 0, updateDownloadMs = 0, updateInstallMs = 0;
     u64 achScanUs = 0;
+    u64 backupScanUs = 0, backupCreateUs = 0, backupVerifyUs = 0, backupRestoreUs = 0;
     double cpu = -1;
 
     void frame(u64 end, bool idle, u64 moved, bool duringVerify) {
@@ -326,6 +340,8 @@ struct Metrics {
                static_cast<unsigned long long>(updateCheckMs),
                static_cast<unsigned long long>(updateDownloadMs),
                static_cast<unsigned long long>(updateInstallMs));
+        printf("  %s  %.2f / %.2f / %.2f / %.2f\n", text(Key::statBackup), backupScanUs / 1e3,
+               backupCreateUs / 1e3, backupVerifyUs / 1e3, backupRestoreUs / 1e3);
         printf("  %s   %.2f\n", text(Key::statAchIo), achScanUs / 1e3);
         printf("  %s   %.1f / %.1f / %.1f\n", text(Key::startup), init / 1e3, load / 1e3,
                ready / 1e3);
@@ -425,7 +441,21 @@ int main(int argc, char **argv) {
     present(true);
     {
         u64 t0 = now();
-        platform.settingsMgr.recoverIfNeeded();
+        if (!platform.userRootOverride.empty() && !platform.backupRoot().empty()) {
+            settings::SettingsConfig cfg;
+            cfg.installRoot = platform.backupRoot();
+            cfg.configPath = cfg.installRoot + "/gh3.toml";
+            platform.backups.job.root = cfg.installRoot;
+            cfg.backupDir =
+                std::string(settings::kDefaultBackupDir) + "/settings-" +
+                platform.backups.job.directory().substr(platform.backups.job.store.size() + 1);
+            platform.settingsMgr.setConfig(cfg);
+        }
+        platform.backups.job.root = platform.userRootOverride.empty()
+                                        ? platform.discoveryCfg.defaultRoot
+                                        : platform.backupRoot();
+        if (!platform.backups.job.root.empty() && !platform.backups.job.pending())
+            platform.settingsMgr.recoverIfNeeded();
         if (!platform.selfNroPath.empty()) {
             platform.updateMgr.recoverIfNeeded(platform.selfNroPath);
         }
@@ -434,6 +464,40 @@ int main(int argc, char **argv) {
         metrics.discoveryUs = now() - t0;
     }
     core.handle(Action::refresh);
+
+    auto &bw = platform.backups;
+    auto startBackup = [&](backup::Action op) {
+        const auto &rep = platform.statusData.report;
+        const auto root = platform.backupRoot();
+        if (!root.empty()) bw.job.root = root;
+        auto &data = v.backupData;
+        v.backupCommit = false;
+        v.backupKiB = 0;
+        if (op == backup::Action::Inspect) data = {};
+        data.root = bw.job.root;
+        if (root.empty() ||
+            (!bw.job.pending() &&
+             (!rep.xexSupported || !rep.nroStructValid ||
+              (platform.userRootOverride.empty() &&
+               (rep.userRootPath != rep.rootPath + "/gh3" || rep.pathEscapeDetected))))) {
+            data.status = backup::Status::Incompatible;
+            data.token.clear();
+            return;
+        }
+        bw.job.executable =
+            platform.userRootOverride.empty() ? rep.executablePath : platform.nroOverride;
+        bw.job.settingsJournal = platform.settingsMgr.config().backupDir + "/journal.txt";
+        bw.job.version.clear();
+        nav.backupBusy = bw.start(op, data);
+        if (!nav.backupBusy) data.status = backup::Status::Error;
+    };
+    bw.job.root = platform.backupRoot();
+    if (bw.job.root.empty()) bw.job.root = platform.discoveryCfg.defaultRoot;
+    if (bw.job.pending()) {
+        nav.selected = 6;
+        nav.detail = true;
+        startBackup(backup::Action::Inspect);
+    }
 
     u64 workerStartUs = 0;
     u64 cancelStartUs = 0;
@@ -581,6 +645,18 @@ int main(int argc, char **argv) {
             if (event.type == SDL_QUIT)
                 return platform.close() ? 0 : 1;
 
+        if (nav.backupBusy) {
+            v.backupKiB = bw.job.processed / 1024;
+            v.backupCommit = bw.job.committing;
+            if (bw.poll(v.backupData)) {
+                nav.backupBusy = false;
+                const auto &data = v.backupData;
+                metrics.backupScanUs = data.scanUs;
+                metrics.backupVerifyUs = data.verifyUs;
+                if (data.status == backup::Status::Created) metrics.backupCreateUs = data.totalUs;
+                if (data.status == backup::Status::Restored) metrics.backupRestoreUs = data.totalUs;
+            }
+        }
         // Poll background worker (non-blocking for both Verify and async Refresh)
         if (platform.statusData.verifying) {
             platform.statusData.progress = platform.worker.progress();
@@ -719,6 +795,23 @@ int main(int argc, char **argv) {
             cancelVerification();
         }
 
+        if (nav.backupConfirm &&
+            (v.backupData.token.empty() || (nav.backupAction == 1 && !v.backupData.available))) {
+            nav.backupConfirm = false;
+            if (!v.backupData.token.empty()) v.backupData.status = backup::Status::Invalid;
+        }
+        if (action == ui::Intent::backupCancel && !bw.job.committing) bw.job.cancel = true;
+        if (action == ui::Intent::backupInspect) startBackup(backup::Action::Inspect);
+        if (action == ui::Intent::backupCreate) startBackup(backup::Action::Create);
+        if (action == ui::Intent::backupRestore) startBackup(backup::Action::Restore);
+        if ((action == ui::Intent::launch || action == ui::Intent::openSettings) &&
+            bw.job.pending()) {
+            nav.selected = 6;
+            nav.detail = true;
+            nav.backupConfirm = false;
+            startBackup(backup::Action::Inspect);
+            action = ui::Intent::none;
+        }
         if (action == ui::Intent::exit) {
             platform.updateWorker.stopAndJoin();
             platform.transferServer.stop();
@@ -953,7 +1046,7 @@ int main(int argc, char **argv) {
                       nav.connected && !b && std::abs(stick.y) < 9500 && std::abs(stick.x) < 9500,
                       moved ? before : 0,
                       platform.statusData.verifying || platform.transferServer.isRunning() ||
-                          platform.updatesData.busy);
+                          platform.updatesData.busy || nav.backupBusy);
     }
     return platform.close() ? 0 : 1;
 }

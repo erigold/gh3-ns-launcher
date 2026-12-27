@@ -3,13 +3,19 @@
 English, Nintendo Switch homebrew front end for GH3-NS 0.5.0-69d4437,
 Candidate A+B (`0.5.0-p42-candidate`), Phase 7 Achievements (`0.5.0-p7-achievements`),
 and the tested Multi5 revision. See
-[Phase 7](docs/PHASE_7.md), [Phase 6](docs/PHASE_6.md), [Phase 5](docs/PHASE_5.md),
+[Phase 8](docs/PHASE_8.md), [Phase 7](docs/PHASE_7.md), [Phase 6](docs/PHASE_6.md), [Phase 5](docs/PHASE_5.md),
 [Phase 4.2](docs/PHASE_4_2.md), [Phase 4](docs/PHASE_4.md),
 [Phase 3](docs/PHASE_3.md), [Phase 2](docs/PHASE_2.md), and the independent
 [save-language compatibility report](docs/SAVE_LANGUAGE_COMPATIBILITY.md).
 The game, installer, reference image, private UI art and telemetry are excluded
 from Git. Update Manager queries trusted HTTPS manifests on demand (strict TLS
 validation enabled) for launcher self-updates and GH3-NS version checks.
+
+Manual backups stay on the same SD card under
+`sdmc:/switch/gh3-ns-launcher/backups/manual/`. Keep this folder during a
+reinstallation and use the same installation path. SD card failure or formatting
+can destroy both copies. If recovery is pending, reopen the launcher with
+the same installation and retry with X before starting GH3.
 
 ## Run
 
@@ -47,6 +53,14 @@ releases held controls.
   (exported standalone by GH3-NS) and ReXGlue's `415607F7.toml`, showing
   progress, Gamerscore, unlock dates, descriptions, secret-achievement masking
   while locked, and All / Unlocked / Locked filters (Left/Right).
+* In Backup & Restore, use Left/Right to select Create Backup, Restore Backup
+  or Back. Review the installation and press A again to confirm. B cancels
+  before replacement starts. Keep the console on while it finishes.
+  X rescans the data and verifies the backup. A manual backup replaces the
+  previous one for that installation. Restore replaces the entire supported
+  set, including removing newer saves, profile files, achievements and settings
+  missing from the snapshot. See [the file list and limits](docs/PHASE_8.md).
+  Songs, game resources and names.toml stay untouched.
 * B returns to the previous view/main menu without auto-saving. X refreshes.
 * Y ends the graphics session and shows diagnostics. Plus exits.
 * Reconnect a missing controller and release buttons to resume safely.

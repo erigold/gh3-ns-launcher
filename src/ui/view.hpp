@@ -1,4 +1,5 @@
 #pragma once
+#include "backup/manager.hpp"
 #include "achievements/manager.hpp"
 #include "app/core.hpp"
 #include "art.hpp"
@@ -75,6 +76,9 @@ struct AchievementsViewData {
 };
 
 struct View {
+    backup::Report backupData;
+    uint64_t backupKiB = 0;
+    bool backupCommit = false;
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     std::array<Sprite, static_cast<unsigned>(Art::count)> sprites{};

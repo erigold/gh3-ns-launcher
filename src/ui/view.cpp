@@ -1107,17 +1107,12 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
     bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
-    bool soon = (nav.selected == 6);
-
-    A badge = soon         ? A::update_yellow
-              : verifying  ? A::update_yellow
-              : valid      ? A::ready_green
+    A badge = verifying                      ? A::update_yellow
+              : valid                        ? A::ready_green
               : (unverified || unknownBuild) ? A::update_yellow
-                           : A::error_red;
+                                             : A::error_red;
     put(badge, 726, 351, 29, 29);
-    if (soon) {
-        label(K::pending, 769, 363, 412, ink);
-    } else if (verifying) {
+    if (verifying) {
         drawText(formatVerification(*statusData), 769, 352, 412, amber, 0.95f);
     } else if (valid) {
         label(K::verified, 769, 363, 412, ink);
@@ -1174,8 +1169,8 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         label(key, x + 43, 685, width, paper);
     };
     bool canLaunch = (valid || unverified);
-    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 ||
-        nav.selected == 2 || nav.selected == 3 || nav.selected == 4 || nav.selected == 5)
+    if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 || nav.selected == 2 ||
+        nav.selected == 3 || nav.selected == 4 || nav.selected == 5 || nav.selected == 6)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
              401, 131);
     hint(A::button_b, K::back, 589, 100);
@@ -1204,6 +1199,62 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         }
         if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 5 && achData) {
             drawAchievementsModal(nav, *achData);
+            return;
+        }
+        if (nav.connected && !checking && !preLaunch && nav.detail && nav.selected == 6) {
+            const auto &r = backupData;
+            put(A::panel, 160, 58, 960, 550, -1);
+            put(A::tape, 148, 44);
+            label(K::backup, 232, 128, 810, ink, 40);
+            put(A::rule, 230, 151, 810, 8);
+            auto row = [&](K k, int x, int y, int color = ink) {
+                drawText(app::text(k), x, y, 800, color, 0.94f);
+            };
+            row(K::bInstall, 230, 171, red);
+            drawText(r.root, 410, 171, 620, ink, 0.94f);
+            row(K::bUser, 230, 211, red);
+            row(K::bLast, 620, 211, red);
+            K category[] = {K::bSave, K::bAchievements, K::bSettings};
+            for (int i = 0; i < 3; ++i) {
+                row(category[i], 230, 249 + i * 36);
+                drawText(app::text((r.categories & (1 << i)) ? K::bAvailable : K::bNone), 435,
+                         249 + i * 36, 170, ink, 0.86f);
+            }
+            auto field = [&](K k, int y, const std::string &value) {
+                drawText(app::text(k), 620, y, 194, ink, 0.86f);
+                drawText(value, 824, y, 222, ink, 0.86f);
+            };
+            field(K::bDate, 249, r.available ? r.date : "-");
+            field(K::bSize, 285, r.available ? std::to_string(r.bytes) + " B" : "-");
+            field(K::bCheck, 321, app::text(r.available ? K::bVerified : K::bNone));
+            row(r.available ? K::bAvailable : K::bNone, 824, 211, r.available ? green : red);
+            put(A::rule, 230, 357, 810, 7);
+            if (nav.backupBusy) {
+                row(backupCommit ? K::bCommit : K::bWork, 230, 409, red);
+                drawText(std::to_string(backupKiB) + " KiB", 825, 409, 210, ink);
+            } else if (nav.backupConfirm) {
+                if (nav.backupAction) {
+                    row(K::bWarn, 230, 378, red);
+                    row(K::bWarn2, 230, 409, red);
+                    drawText(std::string(app::text(K::bDelete)) + "  " + std::to_string(r.removed),
+                             230, 446, 805, ink, 0.88f);
+                } else
+                    row(r.available ? K::bReplace : K::bFirst, 230, 405, red);
+                row(K::bConfirm, 230, 498);
+            } else {
+                constexpr K messages[] = {
+                    K::bReady,   K::bCreated, K::bRestored, K::bRecovered,    K::bCancel, K::bSpace,
+                    K::bInvalid, K::bError,   K::bBlocked,  K::bIncompatible, K::bChanged};
+                row(messages[static_cast<unsigned>(r.status)], 230, 396, red);
+                K buttons[] = {K::bCreate, K::bRestore, K::bBack};
+                for (int i = 0; i < 3; ++i) {
+                    int x = 225 + i * 274;
+                    if (nav.backupAction == i) put(A::selected, x, 466, 254, 52, -0.5);
+                    drawText(app::text(buttons[i]), x + 22, 478, 220,
+                             nav.backupAction == i ? paper
+                                                   : (i == 1 && !r.available ? amber : ink));
+                }
+            }
             return;
         }
         put(A::panel, 284, 83, 712, 488, -1);
@@ -1252,12 +1303,6 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
             line(K::libraries);
             line(K::fonts);
             line(K::project, red);
-        } else if (soon) {
-            line(K::pending, red);
-            line(hints[nav.selected]);
-            line(K::prototype);
-            line(K::unchanged);
-            put(A::frets, 365, 453);
         } else if (!canLaunch) {
             if (hasReport && status != K::notApp && status != K::noNext && status != K::failed) {
                 drawText(app::text(stateKey(statusData->report.state)), 366, y, 548, red, 1.05f);
