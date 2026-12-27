@@ -126,6 +126,7 @@ struct Switch final : Services {
         }
         if (!nroPath.empty() && install::isSafeExecutablePath(nroPath)) {
             nroOverride = nroPath;
+            discoveryCfg.nroOverride = nroPath;
         }
         std::string normSelf = normalizeSwitchPath(selfPath);
         if (!normSelf.empty() && install::isSafeExecutablePath(normSelf)) {
@@ -207,8 +208,8 @@ struct Switch final : Services {
                                      : userRootOverride.c_str();
             int n = snprintf(args, sizeof args,
                              "%s --game_data_root=/switch/gh3-nx/game --user_data_root=%s"
-                             " --cache_root=/switch/p41-a1/cache --gh3_switch_gpu_boost=false"
-                             " --switch_gpu_mhz=0 --input_guitar_alt=false --input_xbox_layout=false"
+                             " --cache_root=/switch/p82/cache --gh3_switch_gpu_boost=false"
+                             " --switch_gpu_mhz=0 --input_xbox_layout=false"
                              " --log_file=%s/nextload-gh3.log",
                              targetPath.c_str(), sdUser, userRootOverride.c_str());
             if (n < 0 || n >= int(sizeof args)) return 1;
@@ -568,6 +569,7 @@ int main(int argc, char **argv) {
         sd.hasBackup = res.hasValidBackup;
         sd.independentMotion = caps.independentMotion;
         sd.crossLanguageSaves = caps.crossLanguageSaves;
+        sd.motionSensitivity = caps.motionSensitivity;
         if (res.error != settings::SettingsError::Ok) {
             sd.loadFailed = true;
             sd.hasMessage = true;
@@ -591,6 +593,11 @@ int main(int argc, char **argv) {
             sd.messageIsError = true;
             sd.messageIsOk = false;
             sd.messageKey = Key::setErrConflict;
+        } else if (res.hadClampedSensitivity) {
+            sd.hasMessage = true;
+            sd.messageIsError = false;
+            sd.messageIsOk = false;
+            sd.messageKey = Key::setSensClampedNote;
         } else {
             sd.hasMessage = false;
             sd.messageIsError = false;
@@ -889,13 +896,45 @@ int main(int argc, char **argv) {
                 sd.messageIsError = false;
                 sd.messageIsOk = false;
                 if (nav.settingsRow == 0) {
-                    sd.draft.motionWhammy = !sd.draft.motionWhammy;
+                    if (sd.draft.controlMode == settings::ControlMode::Controller) {
+                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
+                    } else {
+                        sd.draft.controlMode = settings::ControlMode::Controller;
+                        sd.draft.motionWhammy = false;
+                        sd.draft.motionStarPower = false;
+                    }
                 } else if (nav.settingsRow == 1) {
-                    sd.draft.motionStarPower = !sd.draft.motionStarPower;
+                    if (sd.draft.controlMode == settings::ControlMode::Controller) {
+                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
+                        sd.draft.motionWhammy = true;
+                    } else {
+                        sd.draft.motionWhammy = !sd.draft.motionWhammy;
+                    }
                 } else if (nav.settingsRow == 2) {
-                    sd.hasMessage = true;
-                    sd.messageKey = Key::setStrumNotice;
+                    if (sd.motionSensitivity) {
+                        sd.draft.whammySensitivityPct = settings::SettingsManager::stepSensitivity(
+                            sd.draft.whammySensitivityPct, nav.lastToggleDir);
+                    } else {
+                        sd.hasMessage = true;
+                        sd.messageKey = Key::setSensLockedNotice;
+                    }
                 } else if (nav.settingsRow == 3) {
+                    if (sd.draft.controlMode == settings::ControlMode::Controller) {
+                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
+                        sd.draft.motionStarPower = true;
+                    } else {
+                        sd.draft.motionStarPower = !sd.draft.motionStarPower;
+                    }
+                } else if (nav.settingsRow == 4) {
+                    if (sd.motionSensitivity) {
+                        sd.draft.starPowerSensitivityPct =
+                            settings::SettingsManager::stepSensitivity(
+                                sd.draft.starPowerSensitivityPct, nav.lastToggleDir);
+                    } else {
+                        sd.hasMessage = true;
+                        sd.messageKey = Key::setSensLockedNotice;
+                    }
+                } else if (nav.settingsRow == 5) {
                     if (sd.crossLanguageSaves) {
                         sd.draft.languageId = settings::SettingsManager::nextLanguage(
                             sd.draft.languageId, nav.lastToggleDir);
@@ -903,6 +942,23 @@ int main(int argc, char **argv) {
                         sd.hasMessage = true;
                         sd.messageKey = Key::setLangNotice;
                     }
+                }
+            }
+        } else if (action == ui::Intent::settingsResetSensitivity) {
+            auto &sd = platform.settingsData;
+            if (!sd.loadFailed) {
+                if (sd.motionSensitivity) {
+                    sd.draft.whammySensitivityPct = settings::kSensitivityDefaultPct;
+                    sd.draft.starPowerSensitivityPct = settings::kSensitivityDefaultPct;
+                    sd.hasMessage = true;
+                    sd.messageIsError = false;
+                    sd.messageIsOk = true;
+                    sd.messageKey = Key::setSensResetOk;
+                } else {
+                    sd.hasMessage = true;
+                    sd.messageIsError = false;
+                    sd.messageIsOk = false;
+                    sd.messageKey = Key::setSensLockedNotice;
                 }
             }
         } else if (action == ui::Intent::settingsApply) {

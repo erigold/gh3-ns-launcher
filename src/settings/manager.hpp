@@ -11,10 +11,20 @@ namespace settings {
 inline constexpr const char* kDefaultConfigPath = "sdmc:/switch/gh3-nx/gh3.toml";
 inline constexpr const char* kDefaultBackupDir = "sdmc:/switch/gh3-ns-launcher/backups";
 
+enum class ControlMode {
+    Controller,
+    GuitarStrumming,
+};
+
 enum class StrummingMode {
     Controller,
     JoyConMotion, // Blocked in stable 0.5.0-69d4437 (not implemented in port)
 };
+
+inline constexpr int kSensitivityMinPct = 50;
+inline constexpr int kSensitivityDefaultPct = 100;
+inline constexpr int kSensitivityMaxPct = 200;
+inline constexpr int kSensitivityStepPct = 10;
 
 enum class SettingsError {
     Ok,
@@ -37,15 +47,23 @@ enum class SettingsError {
 };
 
 struct ControlSettings {
+    ControlMode controlMode = ControlMode::Controller;
     bool motionWhammy = false;
     bool motionStarPower = false;
+    int whammySensitivityPct = kSensitivityDefaultPct;
+    int starPowerSensitivityPct = kSensitivityDefaultPct;
+    bool whammySensitivityExplicit = false;
+    bool starPowerSensitivityExplicit = false;
     StrummingMode strumming = StrummingMode::Controller;
-    // Read-only language state (editing strictly disabled in Phase 4).
+    // Read-only language state unless crossLanguageSaves is verified.
     uint32_t languageId = 1; // 1=EN, 3=DE, 4=FR, 5=ES, 6=IT
     bool languageExplicit = false;
 
     bool operator==(const ControlSettings& o) const {
-        return motionWhammy == o.motionWhammy && motionStarPower == o.motionStarPower &&
+        return controlMode == o.controlMode && motionWhammy == o.motionWhammy &&
+               motionStarPower == o.motionStarPower &&
+               whammySensitivityPct == o.whammySensitivityPct &&
+               starPowerSensitivityPct == o.starPowerSensitivityPct &&
                strumming == o.strumming && languageId == o.languageId;
     }
     bool operator!=(const ControlSettings& o) const { return !(*this == o); }
@@ -73,6 +91,7 @@ struct LoadOutcome {
     bool hasValidBackup = false;
     std::string backupSha256;
     bool hadConflictingProviders = false;
+    bool hadClampedSensitivity = false;
     RecoveryOutcome recovery;
     std::string detail;
 };
@@ -125,6 +144,12 @@ public:
     static const char* languageName(uint32_t id);
     static bool isSupportedLanguage(uint32_t id);
     static uint32_t nextLanguage(uint32_t currentId, int delta = 1);
+
+    // Motion sensitivity stepping and formatting helpers (50% .. 200%, default 100%).
+    static bool isValidSensitivityPct(int pct);
+    static int stepSensitivity(int currentPct, int delta);
+    static std::string formatSensitivityToml(int pct);
+    static std::string formatSensitivityLabel(int pct);
 
     const SettingsConfig& config() const { return config_; }
 

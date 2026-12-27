@@ -129,8 +129,9 @@ int main() {
               "read-only Spanish language detected");
         check(loaded.baselineSha256 == origSha, "baseline sha matches");
 
-        // Enable both motion controls
+        // Enable Guitar Strumming + both motion controls
         ControlSettings desired = loaded.current;
+        desired.controlMode = ControlMode::GuitarStrumming;
         desired.motionWhammy = true;
         desired.motionStarPower = true;
         auto applied = mgr.apply(desired, loaded.baselineSha256);
@@ -179,6 +180,7 @@ int main() {
         auto loaded = mgr.load();
         check(loaded.error == SettingsError::Ok && !loaded.current.motionWhammy, "template off");
         ControlSettings on = loaded.current;
+        on.controlMode = ControlMode::GuitarStrumming;
         on.motionWhammy = true;
         on.motionStarPower = true;
         auto ap = mgr.apply(on, loaded.baselineSha256);
@@ -203,6 +205,7 @@ int main() {
         check(loaded.error == SettingsError::Ok, "load synth config");
 
         ControlSettings split1 = loaded.current;
+        split1.controlMode = ControlMode::GuitarStrumming;
         split1.motionWhammy = true;
         split1.motionStarPower = false;
         check(mgr.apply(split1, loaded.baselineSha256).error ==
@@ -210,6 +213,7 @@ int main() {
               "whammy-only rejected");
 
         ControlSettings split2 = loaded.current;
+        split2.controlMode = ControlMode::GuitarStrumming;
         split2.motionWhammy = false;
         split2.motionStarPower = true;
         check(mgr.apply(split2, loaded.baselineSha256).error ==
@@ -222,6 +226,7 @@ int main() {
               "motion strumming rejected");
 
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = true;
         both.motionStarPower = true;
         check(mgr.apply(both, loaded.baselineSha256).error == SettingsError::ConflictingProviders,
@@ -240,6 +245,7 @@ int main() {
         const std::string extText = "gh3_renderer = \"native\"\nlog_level = \"debug\"\n";
         pfs.writeAllAndSync(cfg.configPath, extText);
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = both.motionStarPower = true;
         auto ap = mgr.apply(both, loaded.baselineSha256);
         check(ap.error == SettingsError::ExternalModification, "external mod detected");
@@ -258,6 +264,7 @@ int main() {
         SettingsManager mgr(ffs, cfg);
         auto loaded = mgr.load();
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = both.motionStarPower = true;
         check(mgr.apply(both, loaded.baselineSha256).error == SettingsError::InsufficientSpace,
               "low space rejected");
@@ -274,6 +281,7 @@ int main() {
         SettingsManager mgr(ffs, cfg);
         auto loaded = mgr.load();
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = both.motionStarPower = true;
         check(mgr.apply(both, loaded.baselineSha256).error == SettingsError::BackupFailed,
               "backup failure caught");
@@ -293,6 +301,7 @@ int main() {
         SettingsManager mgr(ffs, cfg);
         auto loaded = mgr.load();
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = both.motionStarPower = true;
         check(mgr.apply(both, loaded.baselineSha256).error == SettingsError::WriteFailed,
               "incomplete temp write rejected");
@@ -315,6 +324,7 @@ int main() {
         // 9a. Simulate Switch FAT32 EEXIST when destination exists (must succeed via remove+rename)
         ffs.failRenameWhenDstExists = true;
         ControlSettings both = loaded.current;
+        both.controlMode = ControlMode::GuitarStrumming;
         both.motionWhammy = both.motionStarPower = true;
         auto okSwitch = mgr.apply(both, loaded.baselineSha256);
         check(okSwitch.error == SettingsError::Ok, "Switch EEXIST replace succeeds");
@@ -325,6 +335,7 @@ int main() {
         ffs.readAll(cfg.configPath, preFailText);
         ffs.failAllRenamesToTarget = true;
         ControlSettings off = loaded2.current;
+        off.controlMode = ControlMode::Controller;
         off.motionWhammy = off.motionStarPower = false;
         auto failRes = mgr.apply(off, loaded2.baselineSha256);
         check(failRes.error == SettingsError::ReplaceFailedRolledBack && failRes.rolledBack,
@@ -420,11 +431,11 @@ int main() {
                   leg.current.motionStarPower && leg.current.languageId == 5,
               "legacy gh3.toml loads as (true, true) on independent-motion build");
 
-        // All 4 combinations must apply cleanly and preserve user_language untouched.
+        // All 4 combinations under Guitar Strumming mode must apply cleanly and preserve user_language untouched.
         struct Combo {
             bool wh;
             bool sp;
-            bool expectMaster;
+            bool expectPhysical;
         };
         const Combo combos[] = {
             {true, false, true},
@@ -435,21 +446,24 @@ int main() {
         std::string baseline = leg.baselineSha256;
         for (const auto& c : combos) {
             ControlSettings d = leg.current;
+            d.controlMode = ControlMode::GuitarStrumming;
             d.motionWhammy = c.wh;
             d.motionStarPower = c.sp;
             auto ap = mgr.apply(d, baseline);
             check(ap.error == SettingsError::Ok, "independent combo apply succeeded");
             baseline = ap.newSha256;
             auto rd = mgr.load();
-            check(rd.error == SettingsError::Ok && rd.current.motionWhammy == c.wh &&
+            check(rd.error == SettingsError::Ok &&
+                      rd.current.controlMode == ControlMode::GuitarStrumming &&
+                      rd.current.motionWhammy == c.wh &&
                       rd.current.motionStarPower == c.sp && rd.current.languageId == 5,
                   "independent combo round-trip preserved exact flags and user_language");
             std::string raw;
             pfs.readAll(cfg.configPath, raw);
             auto doc = parseToml(raw);
-            check(doc.valid && doc.findRoot("input_guitar_alt")->value.boolVal == c.expectMaster &&
+            check(doc.valid && doc.findRoot("input_guitar_alt")->value.boolVal == true &&
                       doc.findRoot("input_guitar_motion_physical")->value.boolVal ==
-                          c.expectMaster &&
+                          c.expectPhysical &&
                       doc.findRoot("input_guitar_motion_physical_whammy")->value.boolVal == c.wh &&
                       doc.findRoot("input_guitar_motion_physical_star_power")->value.boolVal ==
                           c.sp &&
@@ -520,6 +534,9 @@ int main() {
             std::string base = ld.baselineSha256;
             for (uint32_t langId : {3u, 4u, 5u, 6u, 1u}) {
                 ControlSettings want{};
+                want.controlMode = (langId == 3 || langId == 5 || langId == 6)
+                                       ? ControlMode::GuitarStrumming
+                                       : ControlMode::Controller;
                 want.motionWhammy = (langId == 5 || langId == 6);
                 want.motionStarPower = (langId == 3 || langId == 5);
                 want.languageId = langId;
@@ -528,6 +545,7 @@ int main() {
                 base = ap.newSha256;
                 auto rd = mgr.load();
                 check(rd.error == SettingsError::Ok && rd.current.languageId == langId &&
+                          rd.current.controlMode == want.controlMode &&
                           rd.current.motionWhammy == want.motionWhammy &&
                           rd.current.motionStarPower == want.motionStarPower,
                       "cand language+motion reload matched");
@@ -554,6 +572,165 @@ int main() {
             auto rst = mgr.restorePrevious();
             check(rst.error == SettingsError::Ok, "restorePrevious ok after language edits");
             (void)origSha;
+        }
+    }
+
+    // 14. Phase 8.2: Control Mode (Controller default vs Guitar Strumming) + Motion Sensitivity
+    {
+        auto p82Caps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "a30e6348bbef9644d0487fad23c78f3e7aa8973412759e718f66bff9e478c5f2");
+        check(p82Caps.independentMotion && !p82Caps.motionStrumming &&
+                  p82Caps.crossLanguageSaves && p82Caps.motionSensitivity,
+              "0.5.0-p82-controls reports motionSensitivity=true and motionStrumming=false");
+
+        auto p81Caps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "15fb8e5b5ee90c3eeeee78761e35dd0e0c6be616f25b7511730a0123eac1b22d");
+        check(p81Caps.independentMotion && !p81Caps.motionStrumming &&
+                  p81Caps.crossLanguageSaves && !p81Caps.motionSensitivity,
+              "0.5.0-p81-cache-prep keeps motionSensitivity=false");
+
+        // Sensitivity helpers & clamping
+        check(SettingsManager::stepSensitivity(100, 1) == 110 &&
+                  SettingsManager::stepSensitivity(100, -1) == 90 &&
+                  SettingsManager::stepSensitivity(50, -1) == 50 &&
+                  SettingsManager::stepSensitivity(200, 1) == 200,
+              "sensitivity stepping bounded to [50, 200]");
+        check(SettingsManager::formatSensitivityToml(50) == "0.50" &&
+                  SettingsManager::formatSensitivityToml(100) == "1.00" &&
+                  SettingsManager::formatSensitivityToml(150) == "1.50" &&
+                  SettingsManager::formatSensitivityToml(200) == "2.00",
+              "sensitivity TOML formatting");
+
+        // Capability gating: sensitivity edit rejected on p81 build
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = p81Caps;
+            PosixSettingsFs pfs;
+            const std::string orig = "gh3_renderer = \"native\"\n";
+            pfs.writeAllAndSync(cfg.configPath, orig);
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            check(ld.error == SettingsError::Ok &&
+                      ld.current.controlMode == ControlMode::Controller &&
+                      ld.current.whammySensitivityPct == 100 &&
+                      ld.current.starPowerSensitivityPct == 100,
+                  "legacy TOML defaults to Controller + 100% sensitivity");
+            ControlSettings want = ld.current;
+            want.whammySensitivityPct = 150;
+            check(mgr.apply(want, ld.baselineSha256).error == SettingsError::UnsupportedFeature,
+                  "sensitivity edit rejected on non-p82 build");
+        }
+
+        // Full Phase 8.2 workflow: Guitar Strumming buttons-only, independent motion + sensitivity,
+        // Reset Sensitivity, Controller mode + motion rejection, out-of-range clamp & rejection, unknown preservation.
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = p82Caps;
+            PosixSettingsFs pfs;
+            const std::string orig =
+                "# user header\n"
+                "gh3_renderer = \"native\"\n"
+                "custom_keep_me = 42\n"
+                "input_guitar_motion_whammy_sensitivity = 9.5\n"
+                "input_guitar_motion_star_power_sensitivity = 0.1\n";
+            pfs.writeAllAndSync(cfg.configPath, orig);
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            check(ld.error == SettingsError::Ok && ld.hadClampedSensitivity &&
+                      ld.current.whammySensitivityPct == 200 &&
+                      ld.current.starPowerSensitivityPct == 50,
+                  "out-of-range TOML sensitivities clamped safely on load");
+
+            // Reject Controller mode + motion ON
+            ControlSettings badMode = ld.current;
+            badMode.controlMode = ControlMode::Controller;
+            badMode.motionWhammy = true;
+            check(mgr.apply(badMode, ld.baselineSha256).error ==
+                      SettingsError::IncompatibleCombination,
+                  "Controller mode rejects motion ON");
+
+            // Reject out-of-range sensitivity in apply
+            ControlSettings badSens = ld.current;
+            badSens.whammySensitivityPct = 250;
+            check(mgr.apply(badSens, ld.baselineSha256).error ==
+                      SettingsError::IncompatibleCombination,
+                  "out-of-range sensitivity rejected on apply");
+
+            // Apply Guitar Strumming (buttons only, motion OFF) + custom sensitivities
+            ControlSettings buttonsOnly = ld.current;
+            buttonsOnly.controlMode = ControlMode::GuitarStrumming;
+            buttonsOnly.motionWhammy = false;
+            buttonsOnly.motionStarPower = false;
+            buttonsOnly.whammySensitivityPct = 60;
+            buttonsOnly.starPowerSensitivityPct = 150;
+            auto ap1 = mgr.apply(buttonsOnly, ld.baselineSha256);
+            check(ap1.error == SettingsError::Ok, "apply Guitar Strumming buttons-only ok");
+            auto rd1 = mgr.load();
+            check(rd1.error == SettingsError::Ok && !rd1.hadClampedSensitivity &&
+                      rd1.current.controlMode == ControlMode::GuitarStrumming &&
+                      !rd1.current.motionWhammy && !rd1.current.motionStarPower &&
+                      rd1.current.whammySensitivityPct == 60 &&
+                      rd1.current.starPowerSensitivityPct == 150,
+                  "reload Guitar Strumming buttons-only + sensitivities");
+
+            // Enable both motion effects + change sensitivities, then Reset Sensitivity to 100%
+            ControlSettings motionHigh = rd1.current;
+            motionHigh.motionWhammy = true;
+            motionHigh.motionStarPower = true;
+            motionHigh.whammySensitivityPct = 200;
+            motionHigh.starPowerSensitivityPct = 180;
+            auto ap2 = mgr.apply(motionHigh, rd1.baselineSha256);
+            check(ap2.error == SettingsError::Ok, "apply high sensitivity motion ok");
+            auto rd2 = mgr.load();
+            check(rd2.error == SettingsError::Ok && rd2.current.motionWhammy &&
+                      rd2.current.motionStarPower && rd2.current.whammySensitivityPct == 200 &&
+                      rd2.current.starPowerSensitivityPct == 180,
+                  "reload high sensitivity motion");
+
+            ControlSettings resetSens = rd2.current;
+            resetSens.whammySensitivityPct = kSensitivityDefaultPct;
+            resetSens.starPowerSensitivityPct = kSensitivityDefaultPct;
+            auto ap3 = mgr.apply(resetSens, rd2.baselineSha256);
+            check(ap3.error == SettingsError::Ok, "apply reset sensitivity ok");
+            std::string rawAfter;
+            pfs.readAll(cfg.configPath, rawAfter);
+            auto docAfter = parseToml(rawAfter);
+            check(docAfter.valid &&
+                      docAfter.findRoot("custom_keep_me")->value.intVal == 42 &&
+                      rawAfter.find("# user header") != std::string::npos &&
+                      rawAfter.find("input_guitar_motion_whammy_sensitivity = 1.00") != std::string::npos &&
+                      rawAfter.find("input_guitar_motion_star_power_sensitivity = 1.00") != std::string::npos,
+                  "reset sensitivity writes 1.00 and preserves unknown keys/comments");
+
+            // Switch back to Controller mode default
+            ControlSettings backCtrl = resetSens;
+            backCtrl.controlMode = ControlMode::Controller;
+            backCtrl.motionWhammy = false;
+            backCtrl.motionStarPower = false;
+            auto ap4 = mgr.apply(backCtrl, ap3.newSha256);
+            check(ap4.error == SettingsError::Ok, "switch back to Controller mode ok");
+            auto rd4 = mgr.load();
+            check(rd4.error == SettingsError::Ok &&
+                      rd4.current.controlMode == ControlMode::Controller &&
+                      !rd4.current.motionWhammy && !rd4.current.motionStarPower,
+                  "reload Controller mode default");
+        }
+
+        // Invalid sensitivity type in TOML rejected cleanly
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = p82Caps;
+            PosixSettingsFs pfs;
+            pfs.writeAllAndSync(cfg.configPath,
+                                "input_guitar_motion_whammy_sensitivity = \"high\"\n");
+            SettingsManager mgr(pfs, cfg);
+            check(mgr.load().error == SettingsError::InvalidToml,
+                  "wrong sensitivity TOML type rejected on load");
         }
     }
 

@@ -1,6 +1,9 @@
 #include "settings/manager.hpp"
 #include "install/paths.hpp"
 #include "install/sha256.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <map>
 
 namespace settings {
@@ -50,6 +53,40 @@ bool readRootBool(const TomlDocument& doc, std::string_view key, bool defaultVal
     return e->value.boolVal;
 }
 
+int readRootSensitivityPct(const TomlDocument& doc,
+                           std::string_view key,
+                           bool& explicitOut,
+                           bool& clampedOut,
+                           bool& typeOk) {
+    explicitOut = false;
+    const auto* e = doc.findRoot(key);
+    if (!e) return kSensitivityDefaultPct;
+    explicitOut = true;
+    double raw = 1.0;
+    if (e->value.type == TomlType::Float) {
+        raw = e->value.floatVal;
+    } else if (e->value.type == TomlType::Int) {
+        raw = static_cast<double>(e->value.intVal);
+    } else {
+        typeOk = false;
+        return kSensitivityDefaultPct;
+    }
+    if (!std::isfinite(raw) || raw <= 0.0) {
+        clampedOut = true;
+        return kSensitivityDefaultPct;
+    }
+    int pct = static_cast<int>(std::lround(raw * 100.0));
+    if (pct < kSensitivityMinPct) {
+        clampedOut = true;
+        return kSensitivityMinPct;
+    }
+    if (pct > kSensitivityMaxPct) {
+        clampedOut = true;
+        return kSensitivityMaxPct;
+    }
+    return pct;
+}
+
 } // namespace
 
 std::string SettingsManager::sha256String(const std::string& data) {
@@ -88,6 +125,31 @@ uint32_t SettingsManager::nextLanguage(uint32_t currentId, int delta) {
     return kLangs[(idx + step + 5) % 5];
 }
 
+bool SettingsManager::isValidSensitivityPct(int pct) {
+    return pct >= kSensitivityMinPct && pct <= kSensitivityMaxPct;
+}
+
+int SettingsManager::stepSensitivity(int currentPct, int delta) {
+    int step = delta < 0 ? -kSensitivityStepPct : kSensitivityStepPct;
+    return std::clamp(currentPct + step, kSensitivityMinPct, kSensitivityMaxPct);
+}
+
+std::string SettingsManager::formatSensitivityToml(int pct) {
+    int safe = std::clamp(pct, kSensitivityMinPct, kSensitivityMaxPct);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%.2f", static_cast<double>(safe) / 100.0);
+    return buf;
+}
+
+std::string SettingsManager::formatSensitivityLabel(int pct) {
+    int safe = std::clamp(pct, kSensitivityMinPct, kSensitivityMaxPct);
+    if (safe == kSensitivityDefaultPct) return "100% (Default)";
+    if (safe <= 60) return std::to_string(safe) + "% (Low)";
+    if (safe >= 180) return std::to_string(safe) + "% (Max)";
+    if (safe >= 140) return std::to_string(safe) + "% (High)";
+    return std::to_string(safe) + "%";
+}
+
 bool SettingsManager::pathsSafe() const {
     if (!install::isValidRootPath(config_.installRoot)) return false;
     if (!install::isValidRootPath(config_.backupDir)) return false;
@@ -103,8 +165,18 @@ SettingsError SettingsManager::validateDesired(const ControlSettings& desired,
         outDetail = "Joy-Con motion strumming is not validated for the selected GH3-NS build";
         return SettingsError::UnsupportedFeature;
     }
+    if (desired.controlMode == ControlMode::Controller &&
+        (desired.motionWhammy || desired.motionStarPower)) {
+        outDetail = "Motion Whammy and Star Power require Guitar Strumming control mode";
+        return SettingsError::IncompatibleCombination;
+    }
     if (!caps.independentMotion && desired.motionWhammy != desired.motionStarPower) {
         outDetail = "Selected build couples Motion Whammy and Motion Star Power; toggle both together";
+        return SettingsError::IncompatibleCombination;
+    }
+    if (!isValidSensitivityPct(desired.whammySensitivityPct) ||
+        !isValidSensitivityPct(desired.starPowerSensitivityPct)) {
+        outDetail = "Motion sensitivity out of safe range (50% .. 200%)";
         return SettingsError::IncompatibleCombination;
     }
     if (caps.crossLanguageSaves && !isSupportedLanguage(desired.languageId)) {
@@ -293,6 +365,8 @@ LoadOutcome SettingsManager::load() const {
         out.current.languageId = 1; // Runtime default English
     }
 
+    out.current.controlMode =
+        guitarAlt ? ControlMode::GuitarStrumming : ControlMode::Controller;
     bool motionActive = guitarAlt && physical && !synth && !dualSynth;
     if (config_.capabilities.independentMotion) {
         bool whammyEnabled = readRootBool(doc, "input_guitar_motion_physical_whammy", true, typesOk);
@@ -309,6 +383,20 @@ LoadOutcome SettingsManager::load() const {
         out.current.motionWhammy = motionActive;
         out.current.motionStarPower = motionActive;
     }
+    bool sensTypesOk = true;
+    bool clamped = false;
+    out.current.whammySensitivityPct =
+        readRootSensitivityPct(doc, "input_guitar_motion_whammy_sensitivity",
+                               out.current.whammySensitivityExplicit, clamped, sensTypesOk);
+    out.current.starPowerSensitivityPct =
+        readRootSensitivityPct(doc, "input_guitar_motion_star_power_sensitivity",
+                               out.current.starPowerSensitivityExplicit, clamped, sensTypesOk);
+    if (!sensTypesOk) {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Expected numeric value for motion sensitivity in gh3.toml";
+        return out;
+    }
+    out.hadClampedSensitivity = clamped;
     out.current.strumming = StrummingMode::Controller;
     out.baselineSha256 = sha256String(text);
     out.error = SettingsError::Ok;
@@ -420,12 +508,38 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         out.detail = "Invalid boolean type in motion provider flags";
         return out;
     }
-    const bool enableMotion = config_.capabilities.independentMotion
-                                  ? (desired.motionWhammy || desired.motionStarPower)
-                                  : (desired.motionWhammy && desired.motionStarPower);
+    const bool enableGuitar = (desired.controlMode == ControlMode::GuitarStrumming);
+    const bool enableMotion =
+        enableGuitar && (config_.capabilities.independentMotion
+                             ? (desired.motionWhammy || desired.motionStarPower)
+                             : (desired.motionWhammy && desired.motionStarPower));
     if (enableMotion && (synth || dualSynth)) {
         out.error = SettingsError::ConflictingProviders;
         out.detail = "Synthetic motion provider active in gh3.toml; resolve conflict first";
+        return out;
+    }
+
+    // Check sensitivity edits against verified build capabilities
+    bool sensTypesOk = true;
+    bool dummyClamped = false;
+    bool currentWhammySensExplicit = false;
+    bool currentSpSensExplicit = false;
+    int currentWhammySensPct =
+        readRootSensitivityPct(doc, "input_guitar_motion_whammy_sensitivity",
+                               currentWhammySensExplicit, dummyClamped, sensTypesOk);
+    int currentSpSensPct =
+        readRootSensitivityPct(doc, "input_guitar_motion_star_power_sensitivity",
+                               currentSpSensExplicit, dummyClamped, sensTypesOk);
+    if (!sensTypesOk) {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Invalid numeric type in motion sensitivity flags";
+        return out;
+    }
+    const bool whammySensChanged = (desired.whammySensitivityPct != currentWhammySensPct);
+    const bool spSensChanged = (desired.starPowerSensitivityPct != currentSpSensPct);
+    if ((whammySensChanged || spSensChanged) && !config_.capabilities.motionSensitivity) {
+        out.error = SettingsError::UnsupportedFeature;
+        out.detail = "Motion sensitivity editing requires a verified Phase 8.2+ GH3-NS build";
         return out;
     }
 
@@ -450,14 +564,26 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
 
     // 2. Patch ONLY authorized parameters (never unrelated keys)
     std::vector<RootPatch> patches = {
-        {"input_guitar_alt", enableMotion ? "true" : "false"},
+        {"input_guitar_alt", enableGuitar ? "true" : "false"},
         {"input_guitar_motion_physical", enableMotion ? "true" : "false"},
     };
     if (config_.capabilities.independentMotion) {
-        patches.push_back(
-            {"input_guitar_motion_physical_whammy", desired.motionWhammy ? "true" : "false"});
-        patches.push_back(
-            {"input_guitar_motion_physical_star_power", desired.motionStarPower ? "true" : "false"});
+        patches.push_back({"input_guitar_motion_physical_whammy",
+                           (enableGuitar && desired.motionWhammy) ? "true" : "false"});
+        patches.push_back({"input_guitar_motion_physical_star_power",
+                           (enableGuitar && desired.motionStarPower) ? "true" : "false"});
+    }
+    if (config_.capabilities.motionSensitivity) {
+        if (whammySensChanged || currentWhammySensExplicit ||
+            desired.whammySensitivityPct != kSensitivityDefaultPct) {
+            patches.push_back({"input_guitar_motion_whammy_sensitivity",
+                               formatSensitivityToml(desired.whammySensitivityPct)});
+        }
+        if (spSensChanged || currentSpSensExplicit ||
+            desired.starPowerSensitivityPct != kSensitivityDefaultPct) {
+            patches.push_back({"input_guitar_motion_star_power_sensitivity",
+                               formatSensitivityToml(desired.starPowerSensitivityPct)});
+        }
     }
     if (config_.capabilities.crossLanguageSaves && (languageChanged || currentLangExplicit)) {
         patches.push_back({"user_language", std::to_string(desired.languageId)});

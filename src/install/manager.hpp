@@ -79,6 +79,7 @@ struct DiscoveryConfig {
     size_t maxSwitchScanDirs = 64;
     size_t maxAlternatives = 16;
     bool scanAlternatives = true;
+    std::string nroOverride;
 };
 
 struct InstallationReport {

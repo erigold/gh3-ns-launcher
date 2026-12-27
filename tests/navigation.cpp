@@ -96,36 +96,43 @@ int main() {
     n.step({}, 875);
     n.step(back, 880);
 
-    // Phase 4: Settings screen navigation (rows 0..4, toggle, actions Apply/Discard/Restore/Back)
+    // Phase 8.2: Settings screen navigation (rows 0..6, toggle/step, actions Apply/ResetSens/Discard/Restore/Back)
     n.step({}, 885);
     n.selected = 2;
     check(n.step(a, 890) == Intent::openSettings && n.detail && n.settingsRow == 0);
     n.step({}, 895);
     check(n.step(a, 900) == Intent::settingsToggle);
     n.step({}, 905);
-    check(n.step(right, 910) == Intent::settingsToggle);
+    check(n.step(right, 910) == Intent::settingsToggle && n.lastToggleDir == 1);
     n.step({}, 915);
+    check(n.step(left, 917) == Intent::settingsToggle && n.lastToggleDir == -1);
+    n.step({}, 918);
     Input downOnly;
     downOnly.down = true;
-    for (int r = 1; r <= 4; ++r) {
+    for (int r = 1; r <= 6; ++r) {
         n.step(downOnly, 920 + r * 10);
         check(n.settingsRow == r);
         n.step({}, 925 + r * 10);
     }
-    check(n.step(a, 980) == Intent::settingsApply);
-    n.step({}, 985);
-    n.step(right, 990);
+    check(n.step(a, 995) == Intent::settingsApply);
+    n.step({}, 998);
+    n.step(right, 1000);
     check(n.settingsAction == 1);
-    n.step({}, 995);
-    check(n.step(a, 1000) == Intent::settingsDiscard);
-    n.step({}, 1005);
+    n.step({}, 1002);
+    check(n.step(a, 1005) == Intent::settingsResetSensitivity);
+    n.step({}, 1008);
     n.step(right, 1010);
     check(n.settingsAction == 2);
-    n.step({}, 1015);
-    check(n.step(a, 1020) == Intent::settingsRestore);
-    n.step({}, 1025);
-    n.step(right, 1030);
+    n.step({}, 1012);
+    check(n.step(a, 1015) == Intent::settingsDiscard);
+    n.step({}, 1018);
+    n.step(right, 1020);
     check(n.settingsAction == 3);
+    n.step({}, 1022);
+    check(n.step(a, 1025) == Intent::settingsRestore);
+    n.step({}, 1028);
+    n.step(right, 1030);
+    check(n.settingsAction == 4);
     n.step({}, 1035);
     check(n.step(a, 1040) == Intent::none && !n.detail);
 

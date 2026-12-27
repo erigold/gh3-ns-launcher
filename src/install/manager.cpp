@@ -650,6 +650,9 @@ InstallationReport Manager::discover(const DiscoveryConfig& config) const {
         r.state = InstallState::VerificationError;
         return r;
     }
+    if (!config.nroOverride.empty() && isSafeExecutablePath(config.nroOverride)) {
+        r.executablePath = config.nroOverride;
+    }
 
     // Config presence and safe contained override check
     auto cfgSt = fs_.stat(r.configPath);

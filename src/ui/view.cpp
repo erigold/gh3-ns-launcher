@@ -419,6 +419,28 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     drawText(app::text(badgeKey), 730, 113, 260, badgeCol, 1.0f);
     put(A::rule, 236, 152, 756, 7);
 
+    const bool isGuitarMode = (data.draft.controlMode == settings::ControlMode::GuitarStrumming);
+    std::string modeVal = std::string("< ") +
+                          app::text(isGuitarMode ? K::setModeGuitar : K::setModeController) + " >";
+    std::string whammyVal =
+        isGuitarMode ? app::text(data.draft.motionWhammy ? K::setEnabled : K::setDisabled)
+                     : app::text(K::setOffGuitarOnly);
+    std::string starVal =
+        isGuitarMode ? app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled)
+                     : app::text(K::setOffGuitarOnly);
+    std::string whammySensVal =
+        data.motionSensitivity
+            ? (std::string("< ") +
+               settings::SettingsManager::formatSensitivityLabel(data.draft.whammySensitivityPct) +
+               " >")
+            : app::text(K::setSensLocked);
+    std::string starSensVal =
+        data.motionSensitivity
+            ? (std::string("< ") +
+               settings::SettingsManager::formatSensitivityLabel(
+                   data.draft.starPowerSensitivityPct) +
+               " >")
+            : app::text(K::setSensLocked);
     std::string langVal =
         data.crossLanguageSaves
             ? (std::string("< ") + settings::SettingsManager::languageName(data.draft.languageId) +
@@ -432,42 +454,43 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
         int valColor;
         bool editable;
     };
-    SettingRow rows[4] = {
-        {K::setMotionWhammy,
-         app::text(data.draft.motionWhammy ? K::setEnabled : K::setDisabled),
-         data.draft.motionWhammy ? green : ink,
-         !data.loadFailed},
-        {K::setMotionStar,
-         app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled),
-         data.draft.motionStarPower ? green : ink,
-         !data.loadFailed},
-        {K::setStrumMode,
-         app::text(K::setStrumBlocked),
-         amber,
-         false},
-        {K::setLanguage,
-         langVal,
-         data.crossLanguageSaves ? green : ink,
+    SettingRow rows[6] = {
+        {K::setControlMode, modeVal, isGuitarMode ? green : ink, !data.loadFailed},
+        {K::setMotionWhammy, whammyVal,
+         (isGuitarMode && data.draft.motionWhammy) ? green : ink, !data.loadFailed},
+        {K::setWhammySens, whammySensVal,
+         (data.motionSensitivity && data.draft.whammySensitivityPct != settings::kSensitivityDefaultPct)
+             ? green
+             : ink,
+         !data.loadFailed && data.motionSensitivity},
+        {K::setMotionStar, starVal,
+         (isGuitarMode && data.draft.motionStarPower) ? green : ink, !data.loadFailed},
+        {K::setStarPowerSens, starSensVal,
+         (data.motionSensitivity && data.draft.starPowerSensitivityPct != settings::kSensitivityDefaultPct)
+             ? green
+             : ink,
+         !data.loadFailed && data.motionSensitivity},
+        {K::setLanguage, langVal, data.crossLanguageSaves ? green : ink,
          !data.loadFailed && data.crossLanguageSaves},
     };
 
-    int y = 172;
-    for (int i = 0; i < 4; ++i) {
+    int y = 162;
+    for (int i = 0; i < 6; ++i) {
         bool active = (nav.settingsRow == i);
         if (active) {
-            put(A::selected, 234, y - 4, 758, 46, -0.3);
-            put(A::pick, 206, y + 4, 30, 30, 8);
+            put(A::selected, 234, y - 3, 758, 38, -0.3);
+            put(A::pick, 206, y + 2, 26, 26, 8);
         } else {
-            SDL_Rect box{236, y, 756, 38};
+            SDL_Rect box{236, y, 756, 32};
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, (i & 1) ? 14 : 24);
             SDL_RenderFillRect(renderer, &box);
         }
-        drawText(app::text(rows[i].labelKey), 252, y + 7, 230, active ? paper : red, 0.94f);
-        drawText(rows[i].value, 500, y + 7, 476, active ? paper : rows[i].valColor, 0.90f);
-        y += 52;
+        drawText(app::text(rows[i].labelKey), 252, y + 5, 250, active ? paper : red, 0.86f);
+        drawText(rows[i].value, 514, y + 5, 464, active ? paper : rows[i].valColor, 0.84f);
+        y += 40;
     }
 
-    put(A::rule, 236, 386, 756, 6);
+    put(A::rule, 236, 406, 756, 6);
 
     // Feedback / coupling / error banner
     K noteKey = K::unchanged;
@@ -475,7 +498,8 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     if (data.hasMessage) {
         noteKey = data.messageKey;
         noteColor = data.messageIsError ? red : (data.messageIsOk ? green : amber);
-    } else if (!data.independentMotion && data.draft.motionWhammy != data.draft.motionStarPower) {
+    } else if (!data.independentMotion && isGuitarMode &&
+               data.draft.motionWhammy != data.draft.motionStarPower) {
         noteKey = K::setCoupledNote;
         noteColor = amber;
     } else if (pending) {
@@ -485,34 +509,35 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
         noteKey = K::unchanged;
         noteColor = ink;
     }
-    drawText(app::text(noteKey), 240, 404, 748, noteColor, 0.88f);
+    drawText(app::text(noteKey), 240, 418, 748, noteColor, 0.84f);
     drawText(app::text(data.hasBackup ? K::setBackupReady : K::setBackupAuto),
-             240, 434, 748, ink, 0.82f);
+             240, 446, 748, ink, 0.80f);
 
-    // 4 Action buttons: Apply Changes, Discard Changes, Restore Previous, Back
-    const char *btnLabels[4] = {
-        app::text(K::setApply),
-        app::text(K::setDiscard),
+    // 5 Action buttons: Apply, Reset Sens., Discard, Restore Previous, Back
+    const char *btnLabels[5] = {
+        app::text(K::setApplyShort),
+        app::text(K::setResetSensShort),
+        app::text(K::setDiscardShort),
         app::text(K::setRestoreShort),
         app::text(K::back),
     };
-    const int btnX[4] = {236, 428, 600, 848};
-    const int btnW[4] = {182, 162, 238, 144};
-    for (int i = 0; i < 4; ++i) {
-        bool active = (nav.settingsRow == 4 && nav.settingsAction == i);
+    const int btnX[5] = {236, 376, 540, 672, 882};
+    const int btnW[5] = {132, 156, 124, 202, 110};
+    for (int i = 0; i < 5; ++i) {
+        bool active = (nav.settingsRow == 6 && nav.settingsAction == i);
         if (active) {
-            put(A::selected, btnX[i], 480, btnW[i], 48, -0.5);
-            put(A::pick, btnX[i] - 18, 488, 30, 30, 8);
+            put(A::selected, btnX[i], 480, btnW[i], 46, -0.5);
+            put(A::pick, btnX[i] - 16, 488, 28, 28, 8);
         } else {
-            SDL_Rect box{btnX[i], 484, btnW[i], 40};
+            SDL_Rect box{btnX[i], 484, btnW[i], 38};
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
             SDL_RenderFillRect(renderer, &box);
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
             SDL_RenderDrawRect(renderer, &box);
         }
-        int tw = measureText(btnLabels[i], 0.86f);
-        int tx = btnX[i] + std::max(10, (btnW[i] - tw) / 2);
-        drawText(btnLabels[i], tx, 493, btnW[i] - 18, active ? paper : ink, 0.86f);
+        int tw = measureText(btnLabels[i], 0.82f);
+        int tx = btnX[i] + std::max(8, (btnW[i] - tw) / 2);
+        drawText(btnLabels[i], tx, 493, btnW[i] - 14, active ? paper : ink, 0.82f);
     }
 }
 

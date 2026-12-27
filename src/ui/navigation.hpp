@@ -19,6 +19,7 @@ enum class Intent {
     openSettings,
     settingsToggle,
     settingsApply,
+    settingsResetSensitivity,
     settingsDiscard,
     settingsRestore,
     openSongs,
@@ -47,8 +48,8 @@ enum class SongsSubmode {
 struct Navigation {
     int selected = 0;
     int statusAction = 0;   // Installation Status: 0 = Verify/Cancel, 1 = Refresh, 2 = Back
-    int settingsRow = 0;    // Settings: 0=Whammy, 1=StarPower, 2=Strumming, 3=Language, 4=Actions
-    int settingsAction = 0; // Settings Action row: 0=Apply, 1=Discard, 2=Restore, 3=Back
+    int settingsRow = 0;    // Settings: 0=ControlMode, 1=Whammy, 2=WhammySens, 3=StarPower, 4=StarPowerSens, 5=Language, 6=Actions
+    int settingsAction = 0; // Settings Actions: 0=Apply, 1=ResetSens, 2=Discard, 3=Restore, 4=Back
     int lastToggleDir = 1;  // -1 when toggled Left, +1 when toggled Right or A
     SongsSubmode songsMode = SongsSubmode::library;
     int songIndex = 0;       // Selected song index in library
@@ -153,13 +154,13 @@ struct Navigation {
         }
         if (detail && selected == 2) {
             if (dir && (direction != dir || ms >= repeat)) {
-                settingsRow = (settingsRow + dir + 5) % 5;
+                settingsRow = (settingsRow + dir + 7) % 7;
                 repeat = ms + (direction == dir ? 130 : 370);
             }
             if (hdir && (hDirection != hdir || ms >= hRepeat)) {
                 hRepeat = ms + (hDirection == hdir ? 130 : 370);
-                if (settingsRow == 4) {
-                    settingsAction = (settingsAction + hdir + 4) % 4;
+                if (settingsRow == 6) {
+                    settingsAction = (settingsAction + hdir + 5) % 5;
                 } else {
                     direction = dir;
                     hDirection = hdir;
@@ -249,13 +250,14 @@ struct Navigation {
                     return Intent::refresh;
                 detail = false;
             } else if (selected == 2) {
-                if (settingsRow < 4) {
+                if (settingsRow < 6) {
                     lastToggleDir = 1;
                     return Intent::settingsToggle;
                 }
                 if (settingsAction == 0) return Intent::settingsApply;
-                if (settingsAction == 1) return Intent::settingsDiscard;
-                if (settingsAction == 2) return Intent::settingsRestore;
+                if (settingsAction == 1) return Intent::settingsResetSensitivity;
+                if (settingsAction == 2) return Intent::settingsDiscard;
+                if (settingsAction == 3) return Intent::settingsRestore;
                 detail = false;
             } else if (selected == 3) {
                 if (songsMode == SongsSubmode::library) {

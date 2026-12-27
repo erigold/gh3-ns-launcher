@@ -361,7 +361,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         populateValidInstall(inst, nroBytes, xexBytes, testCore, 2);
         fs::remove(inst / "gh3-nx.nro");
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         auto r = mgr.discover(cfg);
         check(r.state == InstallState::Incomplete && !r.nroExists, "missing NRO -> Incomplete");
@@ -374,7 +374,7 @@ int main() {
         auto truncated = nroBytes;
         truncated.resize(4096);
         populateValidInstall(inst, truncated, xexBytes, testCore, 2);
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         auto r = mgr.discover(cfg);
         check(r.state == InstallState::Corrupted && !r.nroStructValid,
@@ -387,7 +387,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         populateValidInstall(inst, nroBytes, xexBytes, testCore, 2);
         fs::remove(inst / "gh3.toml");
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         auto r = mgr.discover(cfg);
         check(r.state == InstallState::Incomplete && !r.configExists,
@@ -400,7 +400,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         populateValidInstall(inst, nroBytes, xexBytes, testCore, 2);
         fs::remove_all(inst / "game/DATA/STREAMS");
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         check(mgr.discover(cfg).state == InstallState::Incomplete, "missing DATA dir -> Incomplete");
 
@@ -427,7 +427,7 @@ int main() {
         auto badXex = xexBytes;
         badXex[600] ^= 0xffu;
         populateValidInstall(inst, nroBytes, badXex, testCore, 2);
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         VerificationJob job(mgr, cfg);
         while (job.step(4096)) {}
@@ -442,7 +442,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         auto rev1Xex = makeValidXex(0x415607F7u, 0x43048167u, 0x82136AC8u, 3);
         populateValidInstall(inst, nroBytes, rev1Xex, testCore, 2);
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         auto r = mgr.discover(cfg);
         check(r.state == InstallState::Unsupported && r.xexKnownUnsupported,
@@ -455,7 +455,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         auto customNro = makeValidNro("0.6.0-dev", 99);
         populateValidInstall(inst, customNro, xexBytes, testCore, 2);
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
         VerificationJob job(mgr, cfg);
         while (job.step(4096)) {}
@@ -475,7 +475,7 @@ int main() {
         FaultFs ffs;
         ffs.failReadSubstr = "gh3-nx.nro";
         ffs.failReadAfterCalls = 1; // fail during SHA-256 streaming after header/first chunk
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(ffs, testManifest);
         VerificationJob job(mgr, cfg);
         while (job.step(4096)) {}
@@ -491,13 +491,13 @@ int main() {
         Manager mgr(posixFs, testManifest);
 
         // Invalid root path
-        DiscoveryConfig badCfg{"/tmp/../etc", fx.root.string(), 64, 16, false};
+        DiscoveryConfig badCfg{"/tmp/../etc", fx.root.string(), 64, 16, false, ""};
         check(mgr.discover(badCfg).state == InstallState::VerificationError,
               "invalid root path -> VerificationError");
 
         // Config override escaping installation root
         writeText(inst / "gh3.toml", "game_data_root = \"../../outside\"\n");
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         auto esc = mgr.discover(cfg);
         check(esc.state == InstallState::VerificationError && esc.pathEscapeDetected,
               "config escape -> VerificationError");
@@ -519,7 +519,7 @@ int main() {
         TempFixture fx;
         fs::path inst = fx.root / "gh3-nx";
         populateValidInstall(inst, nroBytes, xexBytes, testCore, 2);
-        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false};
+        DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(posixFs, testManifest);
 
         VerificationJob job(mgr, cfg);
