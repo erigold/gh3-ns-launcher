@@ -53,6 +53,16 @@ bool readRootBool(const TomlDocument& doc, std::string_view key, bool defaultVal
     return e->value.boolVal;
 }
 
+std::string readRootString(const TomlDocument& doc, std::string_view key, bool& typeOk) {
+    const auto* e = doc.findRoot(key);
+    if (!e) return "";
+    if (e->value.type != TomlType::String) {
+        typeOk = false;
+        return "";
+    }
+    return e->value.strVal;
+}
+
 int readRootSensitivityPct(const TomlDocument& doc,
                            std::string_view key,
                            bool& explicitOut,
@@ -125,6 +135,40 @@ uint32_t SettingsManager::nextLanguage(uint32_t currentId, int delta) {
     return kLangs[(idx + step + 5) % 5];
 }
 
+bool SettingsManager::controlModeSupportsMotion(ControlMode mode) {
+    return mode == ControlMode::GuitarStrumming || mode == ControlMode::GuitarTap;
+}
+
+ControlMode SettingsManager::nextControlMode(ControlMode current, int delta, bool allowGuitarTap) {
+    if (!allowGuitarTap) {
+        return current == ControlMode::Controller ? ControlMode::GuitarStrumming
+                                                  : ControlMode::Controller;
+    }
+    static constexpr ControlMode kModes[3] = {
+        ControlMode::Controller,
+        ControlMode::GuitarStrumming,
+        ControlMode::GuitarTap,
+    };
+    int idx = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (kModes[i] == current) {
+            idx = i;
+            break;
+        }
+    }
+    int step = delta < 0 ? -1 : 1;
+    return kModes[(idx + step + 3) % 3];
+}
+
+const char* SettingsManager::controlModeTomlValue(ControlMode mode) {
+    switch (mode) {
+    case ControlMode::GuitarStrumming: return "\"guitar_strumming\"";
+    case ControlMode::GuitarTap: return "\"guitar_tap\"";
+    case ControlMode::Controller:
+    default: return "\"controller\"";
+    }
+}
+
 bool SettingsManager::isValidSensitivityPct(int pct) {
     return pct >= kSensitivityMinPct && pct <= kSensitivityMaxPct;
 }
@@ -165,9 +209,13 @@ SettingsError SettingsManager::validateDesired(const ControlSettings& desired,
         outDetail = "Joy-Con motion strumming is not validated for the selected GH3-NS build";
         return SettingsError::UnsupportedFeature;
     }
+    if (desired.controlMode == ControlMode::GuitarTap && !caps.guitarTap) {
+        outDetail = "Guitar Tap mode requires a verified Phase 8.2.1+ GH3-NS build";
+        return SettingsError::UnsupportedFeature;
+    }
     if (desired.controlMode == ControlMode::Controller &&
         (desired.motionWhammy || desired.motionStarPower)) {
-        outDetail = "Motion Whammy and Star Power require Guitar Strumming control mode";
+        outDetail = "Motion Whammy and Star Power require Guitar Strumming or Guitar Tap mode";
         return SettingsError::IncompatibleCombination;
     }
     if (!caps.independentMotion && desired.motionWhammy != desired.motionStarPower) {
@@ -347,6 +395,27 @@ LoadOutcome SettingsManager::load() const {
         out.detail = "Expected boolean value for motion setting in gh3.toml";
         return out;
     }
+    bool modeTypeOk = true;
+    std::string modeStr = readRootString(doc, "input_control_mode", modeTypeOk);
+    if (!modeTypeOk) {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Expected string value for input_control_mode in gh3.toml";
+        return out;
+    }
+    if (modeStr == "controller") {
+        out.current.controlMode = ControlMode::Controller;
+    } else if (modeStr == "guitar_strumming") {
+        out.current.controlMode = ControlMode::GuitarStrumming;
+    } else if (modeStr == "guitar_tap") {
+        out.current.controlMode = ControlMode::GuitarTap;
+    } else if (modeStr.empty()) {
+        out.current.controlMode =
+            guitarAlt ? ControlMode::GuitarStrumming : ControlMode::Controller;
+    } else {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Unsupported input_control_mode value in gh3.toml";
+        return out;
+    }
 
     int providerCount = int(physical) + int(synth) + int(dualSynth);
     out.hadConflictingProviders = (providerCount > 1);
@@ -365,9 +434,8 @@ LoadOutcome SettingsManager::load() const {
         out.current.languageId = 1; // Runtime default English
     }
 
-    out.current.controlMode =
-        guitarAlt ? ControlMode::GuitarStrumming : ControlMode::Controller;
-    bool motionActive = guitarAlt && physical && !synth && !dualSynth;
+    bool motionActive =
+        controlModeSupportsMotion(out.current.controlMode) && physical && !synth && !dualSynth;
     if (config_.capabilities.independentMotion) {
         bool whammyEnabled = readRootBool(doc, "input_guitar_motion_physical_whammy", true, typesOk);
         bool starPowerEnabled =
@@ -508,11 +576,12 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
         out.detail = "Invalid boolean type in motion provider flags";
         return out;
     }
-    const bool enableGuitar = (desired.controlMode == ControlMode::GuitarStrumming);
+    const bool motionMode = controlModeSupportsMotion(desired.controlMode);
+    const bool enableGuitarAlt = (desired.controlMode == ControlMode::GuitarStrumming);
     const bool enableMotion =
-        enableGuitar && (config_.capabilities.independentMotion
-                             ? (desired.motionWhammy || desired.motionStarPower)
-                             : (desired.motionWhammy && desired.motionStarPower));
+        motionMode && (config_.capabilities.independentMotion
+                           ? (desired.motionWhammy || desired.motionStarPower)
+                           : (desired.motionWhammy && desired.motionStarPower));
     if (enableMotion && (synth || dualSynth)) {
         out.error = SettingsError::ConflictingProviders;
         out.detail = "Synthetic motion provider active in gh3.toml; resolve conflict first";
@@ -563,15 +632,17 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
     }
 
     // 2. Patch ONLY authorized parameters (never unrelated keys)
-    std::vector<RootPatch> patches = {
-        {"input_guitar_alt", enableGuitar ? "true" : "false"},
-        {"input_guitar_motion_physical", enableMotion ? "true" : "false"},
-    };
+    std::vector<RootPatch> patches;
+    if (config_.capabilities.guitarTap || doc.findRoot("input_control_mode") != nullptr) {
+        patches.push_back({"input_control_mode", controlModeTomlValue(desired.controlMode)});
+    }
+    patches.push_back({"input_guitar_alt", enableGuitarAlt ? "true" : "false"});
+    patches.push_back({"input_guitar_motion_physical", enableMotion ? "true" : "false"});
     if (config_.capabilities.independentMotion) {
         patches.push_back({"input_guitar_motion_physical_whammy",
-                           (enableGuitar && desired.motionWhammy) ? "true" : "false"});
+                           (motionMode && desired.motionWhammy) ? "true" : "false"});
         patches.push_back({"input_guitar_motion_physical_star_power",
-                           (enableGuitar && desired.motionStarPower) ? "true" : "false"});
+                           (motionMode && desired.motionStarPower) ? "true" : "false"});
     }
     if (config_.capabilities.motionSensitivity) {
         if (whammySensChanged || currentWhammySensExplicit ||

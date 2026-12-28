@@ -34,6 +34,7 @@ struct SettingsViewData {
     bool independentMotion = false;
     bool crossLanguageSaves = false;
     bool motionSensitivity = false;
+    bool guitarTap = false;
     bool messageIsError = false;
     bool messageIsOk = false;
     settings::ControlSettings saved{};

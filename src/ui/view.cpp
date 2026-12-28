@@ -419,14 +419,23 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     drawText(app::text(badgeKey), 730, 113, 260, badgeCol, 1.0f);
     put(A::rule, 236, 152, 756, 7);
 
-    const bool isGuitarMode = (data.draft.controlMode == settings::ControlMode::GuitarStrumming);
-    std::string modeVal = std::string("< ") +
-                          app::text(isGuitarMode ? K::setModeGuitar : K::setModeController) + " >";
+    const bool isMotionMode =
+        settings::SettingsManager::controlModeSupportsMotion(data.draft.controlMode);
+    K modeLabelKey = K::setModeController;
+    K modeDescKey = K::setModeDescController;
+    if (data.draft.controlMode == settings::ControlMode::GuitarStrumming) {
+        modeLabelKey = K::setModeGuitar;
+        modeDescKey = K::setModeDescGuitar;
+    } else if (data.draft.controlMode == settings::ControlMode::GuitarTap) {
+        modeLabelKey = K::setModeTap;
+        modeDescKey = K::setModeDescTap;
+    }
+    std::string modeVal = std::string("< ") + app::text(modeLabelKey) + " >";
     std::string whammyVal =
-        isGuitarMode ? app::text(data.draft.motionWhammy ? K::setEnabled : K::setDisabled)
+        isMotionMode ? app::text(data.draft.motionWhammy ? K::setEnabled : K::setDisabled)
                      : app::text(K::setOffGuitarOnly);
     std::string starVal =
-        isGuitarMode ? app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled)
+        isMotionMode ? app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled)
                      : app::text(K::setOffGuitarOnly);
     std::string whammySensVal =
         data.motionSensitivity
@@ -455,16 +464,16 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
         bool editable;
     };
     SettingRow rows[6] = {
-        {K::setControlMode, modeVal, isGuitarMode ? green : ink, !data.loadFailed},
+        {K::setControlMode, modeVal, isMotionMode ? green : ink, !data.loadFailed},
         {K::setMotionWhammy, whammyVal,
-         (isGuitarMode && data.draft.motionWhammy) ? green : ink, !data.loadFailed},
+         (isMotionMode && data.draft.motionWhammy) ? green : ink, !data.loadFailed},
         {K::setWhammySens, whammySensVal,
          (data.motionSensitivity && data.draft.whammySensitivityPct != settings::kSensitivityDefaultPct)
              ? green
              : ink,
          !data.loadFailed && data.motionSensitivity},
         {K::setMotionStar, starVal,
-         (isGuitarMode && data.draft.motionStarPower) ? green : ink, !data.loadFailed},
+         (isMotionMode && data.draft.motionStarPower) ? green : ink, !data.loadFailed},
         {K::setStarPowerSens, starSensVal,
          (data.motionSensitivity && data.draft.starPowerSensitivityPct != settings::kSensitivityDefaultPct)
              ? green
@@ -474,20 +483,23 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
          !data.loadFailed && data.crossLanguageSaves},
     };
 
-    int y = 162;
+    const int rowY[6] = {160, 220, 256, 292, 328, 364};
     for (int i = 0; i < 6; ++i) {
+        const int y = rowY[i];
         bool active = (nav.settingsRow == i);
         if (active) {
-            put(A::selected, 234, y - 3, 758, 38, -0.3);
+            put(A::selected, 234, y - 3, 758, 36, -0.3);
             put(A::pick, 206, y + 2, 26, 26, 8);
         } else {
-            SDL_Rect box{236, y, 756, 32};
+            SDL_Rect box{236, y, 756, 30};
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, (i & 1) ? 14 : 24);
             SDL_RenderFillRect(renderer, &box);
         }
-        drawText(app::text(rows[i].labelKey), 252, y + 5, 250, active ? paper : red, 0.86f);
-        drawText(rows[i].value, 514, y + 5, 464, active ? paper : rows[i].valColor, 0.84f);
-        y += 40;
+        drawText(app::text(rows[i].labelKey), 252, y + 4, 250, active ? paper : red, 0.84f);
+        drawText(rows[i].value, 514, y + 4, 464, active ? paper : rows[i].valColor, 0.82f);
+        if (i == 0) {
+            drawText(app::text(modeDescKey), 252, 196, 732, ink, 0.76f);
+        }
     }
 
     put(A::rule, 236, 406, 756, 6);
@@ -498,7 +510,7 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     if (data.hasMessage) {
         noteKey = data.messageKey;
         noteColor = data.messageIsError ? red : (data.messageIsOk ? green : amber);
-    } else if (!data.independentMotion && isGuitarMode &&
+    } else if (!data.independentMotion && isMotionMode &&
                data.draft.motionWhammy != data.draft.motionStarPower) {
         noteKey = K::setCoupledNote;
         noteColor = amber;

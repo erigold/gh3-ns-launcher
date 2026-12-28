@@ -734,6 +734,111 @@ int main() {
         }
     }
 
+    // 15. Phase 8.2.1: Guitar Tap mode, 3-way selector, TOML precedence, capability gating
+    {
+        auto p821Caps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "acfedc28a755876252c47a1e878d123225d88ed4f81171196abf512e93a810e4");
+        check(p821Caps.independentMotion && !p821Caps.motionStrumming &&
+                  p821Caps.crossLanguageSaves && p821Caps.motionSensitivity &&
+                  p821Caps.guitarTap,
+              "0.5.0-p821-guitar-tap reports guitarTap=true and motionStrumming=false");
+
+        auto p82Caps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "a30e6348bbef9644d0487fad23c78f3e7aa8973412759e718f66bff9e478c5f2");
+        check(!p82Caps.guitarTap, "0.5.0-p82-controls keeps guitarTap=false");
+
+        // 3-way mode cycling (when allowed) and 2-way cycling (when older build)
+        check(SettingsManager::nextControlMode(ControlMode::Controller, 1, true) ==
+                  ControlMode::GuitarStrumming &&
+              SettingsManager::nextControlMode(ControlMode::GuitarStrumming, 1, true) ==
+                  ControlMode::GuitarTap &&
+              SettingsManager::nextControlMode(ControlMode::GuitarTap, 1, true) ==
+                  ControlMode::Controller &&
+              SettingsManager::nextControlMode(ControlMode::Controller, -1, true) ==
+                  ControlMode::GuitarTap,
+              "3-way Control Mode cycling forward/backward");
+        check(SettingsManager::nextControlMode(ControlMode::GuitarStrumming, 1, false) ==
+                  ControlMode::Controller,
+              "2-way Control Mode cycling on older builds");
+
+        // Capability gating: Guitar Tap rejected on Phase 8.2 build
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = p82Caps;
+            PosixSettingsFs pfs;
+            pfs.writeAllAndSync(cfg.configPath, "gh3_renderer = \"native\"\n");
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            ControlSettings tap = ld.current;
+            tap.controlMode = ControlMode::GuitarTap;
+            check(mgr.apply(tap, ld.baselineSha256).error == SettingsError::UnsupportedFeature,
+                  "Guitar Tap rejected on non-p821 build");
+        }
+
+        // TOML precedence: input_control_mode overrides legacy input_guitar_alt;
+        // absent/empty input_control_mode preserves legacy input_guitar_alt.
+        {
+            TempDir td;
+            auto cfg = makeCfg(td.root);
+            cfg.capabilities = p821Caps;
+            PosixSettingsFs pfs;
+            pfs.writeAllAndSync(cfg.configPath,
+                                "gh3_renderer = \"native\"\n"
+                                "input_control_mode = \"guitar_tap\"\n"
+                                "input_guitar_alt = true\n"
+                                "input_guitar_motion_physical = true\n"
+                                "input_guitar_motion_physical_whammy = true\n"
+                                "input_guitar_motion_physical_star_power = false\n"
+                                "input_guitar_motion_whammy_sensitivity = 1.40\n"
+                                "input_guitar_motion_star_power_sensitivity = 1.20\n"
+                                "custom_user_key = \"keep\"\n");
+            SettingsManager mgr(pfs, cfg);
+            auto ld = mgr.load();
+            check(ld.error == SettingsError::Ok &&
+                      ld.current.controlMode == ControlMode::GuitarTap &&
+                      ld.current.motionWhammy && !ld.current.motionStarPower &&
+                      ld.current.whammySensitivityPct == 140 &&
+                      ld.current.starPowerSensitivityPct == 120,
+                  "input_control_mode overrides legacy input_guitar_alt and preserves motion/sens");
+
+            // Apply Guitar Tap with both motion effects ON + sensitivities -> writes input_control_mode="guitar_tap" & input_guitar_alt=false
+            ControlSettings want = ld.current;
+            want.motionStarPower = true;
+            auto ap = mgr.apply(want, ld.baselineSha256);
+            check(ap.error == SettingsError::Ok, "apply Guitar Tap with motion ok");
+            std::string raw;
+            pfs.readAll(cfg.configPath, raw);
+            auto doc = parseToml(raw);
+            check(doc.valid &&
+                      doc.findRoot("input_control_mode")->value.strVal == "guitar_tap" &&
+                      doc.findRoot("input_guitar_alt")->value.boolVal == false &&
+                      doc.findRoot("input_guitar_motion_physical")->value.boolVal == true &&
+                      doc.findRoot("input_guitar_motion_physical_whammy")->value.boolVal == true &&
+                      doc.findRoot("input_guitar_motion_physical_star_power")->value.boolVal == true &&
+                      doc.findRoot("custom_user_key")->value.strVal == "keep",
+                  "Guitar Tap writes exact TOML keys and preserves unknown keys");
+
+            // Empty input_control_mode falls back to legacy input_guitar_alt = true -> GuitarStrumming
+            pfs.writeAllAndSync(cfg.configPath,
+                                "input_control_mode = \"\"\ninput_guitar_alt = true\n");
+            auto leg = mgr.load();
+            check(leg.error == SettingsError::Ok &&
+                      leg.current.controlMode == ControlMode::GuitarStrumming,
+                  "empty input_control_mode preserves legacy input_guitar_alt=true");
+
+            // Invalid input_control_mode rejected cleanly
+            pfs.writeAllAndSync(cfg.configPath, "input_control_mode = \"auto_strum\"\n");
+            check(mgr.load().error == SettingsError::InvalidToml,
+                  "unsupported input_control_mode rejected on load");
+            pfs.writeAllAndSync(cfg.configPath, "input_control_mode = 7\n");
+            check(mgr.load().error == SettingsError::InvalidToml,
+                  "non-string input_control_mode rejected on load");
+        }
+    }
+
     std::puts("settings_tests: ALL PASS");
     return 0;
 }

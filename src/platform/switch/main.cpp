@@ -206,12 +206,17 @@ struct Switch final : Services {
             const char *sdUser = userRootOverride.compare(0, 5, "sdmc:") == 0
                                      ? userRootOverride.c_str() + 5
                                      : userRootOverride.c_str();
+            std::string cacheBase = backupRoot();
+            if (cacheBase.empty()) cacheBase = userRootOverride;
+            const char *sdCache = cacheBase.compare(0, 5, "sdmc:") == 0
+                                      ? cacheBase.c_str() + 5
+                                      : cacheBase.c_str();
             int n = snprintf(args, sizeof args,
                              "%s --game_data_root=/switch/gh3-nx/game --user_data_root=%s"
-                             " --cache_root=/switch/p82/cache --gh3_switch_gpu_boost=false"
+                             " --cache_root=%s/cache --gh3_switch_gpu_boost=false"
                              " --switch_gpu_mhz=0 --input_xbox_layout=false"
                              " --log_file=%s/nextload-gh3.log",
-                             targetPath.c_str(), sdUser, userRootOverride.c_str());
+                             targetPath.c_str(), sdUser, sdCache, userRootOverride.c_str());
             if (n < 0 || n >= int(sizeof args)) return 1;
             return envSetNextLoad(targetPath.c_str(), args);
         }
@@ -570,6 +575,7 @@ int main(int argc, char **argv) {
         sd.independentMotion = caps.independentMotion;
         sd.crossLanguageSaves = caps.crossLanguageSaves;
         sd.motionSensitivity = caps.motionSensitivity;
+        sd.guitarTap = caps.guitarTap;
         if (res.error != settings::SettingsError::Ok) {
             sd.loadFailed = true;
             sd.hasMessage = true;
@@ -896,10 +902,9 @@ int main(int argc, char **argv) {
                 sd.messageIsError = false;
                 sd.messageIsOk = false;
                 if (nav.settingsRow == 0) {
+                    sd.draft.controlMode = settings::SettingsManager::nextControlMode(
+                        sd.draft.controlMode, nav.lastToggleDir, sd.guitarTap);
                     if (sd.draft.controlMode == settings::ControlMode::Controller) {
-                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
-                    } else {
-                        sd.draft.controlMode = settings::ControlMode::Controller;
                         sd.draft.motionWhammy = false;
                         sd.draft.motionStarPower = false;
                     }

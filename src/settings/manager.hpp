@@ -14,6 +14,7 @@ inline constexpr const char* kDefaultBackupDir = "sdmc:/switch/gh3-ns-launcher/b
 enum class ControlMode {
     Controller,
     GuitarStrumming,
+    GuitarTap,
 };
 
 enum class StrummingMode {
@@ -144,6 +145,11 @@ public:
     static const char* languageName(uint32_t id);
     static bool isSupportedLanguage(uint32_t id);
     static uint32_t nextLanguage(uint32_t currentId, int delta = 1);
+
+    // Control mode helpers (Controller, Guitar Strumming, Guitar Tap).
+    static bool controlModeSupportsMotion(ControlMode mode);
+    static ControlMode nextControlMode(ControlMode current, int delta, bool allowGuitarTap);
+    static const char* controlModeTomlValue(ControlMode mode);
 
     // Motion sensitivity stepping and formatting helpers (50% .. 200%, default 100%).
     static bool isValidSensitivityPct(int pct);

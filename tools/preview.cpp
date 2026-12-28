@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
             return 3;
     }
 
-    // Phase 8.2 Settings states: Controller mode default (6 rows + 5 actions)
+    // Phase 8.2.1 Settings states: Controller, Guitar Strumming, Guitar Tap + descriptions
     nav.selected = 2;
     nav.detail = true;
     nav.settingsRow = 0;
@@ -90,6 +90,7 @@ int main(int argc, char **argv) {
     setData.independentMotion = true;
     setData.crossLanguageSaves = true;
     setData.motionSensitivity = true;
+    setData.guitarTap = true;
     setData.saved.controlMode = settings::ControlMode::Controller;
     setData.draft = setData.saved;
     v.draw(nav, app::Key::ready, false, &readyData, &setData);
@@ -97,8 +98,8 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/19_settings_controller_default.bmp").c_str()))
         return 3;
 
-    // Phase 8.2 Settings: Guitar Strumming + Independent Motion + Custom Whammy/Star Power Sensitivity
-    nav.settingsRow = 2;
+    // Phase 8.2.1 Settings: Guitar Strumming + Independent Motion + Custom Sensitivities
+    nav.settingsRow = 0;
     setData.draft.controlMode = settings::ControlMode::GuitarStrumming;
     setData.draft.motionWhammy = true;
     setData.draft.whammySensitivityPct = 150;
@@ -106,16 +107,19 @@ int main(int argc, char **argv) {
     setData.draft.starPowerSensitivityPct = 60;
     v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_p82_guitar_sensitivity.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_p821_guitar_strumming.bmp").c_str()))
         return 3;
 
-    // Phase 8.2 Settings: Action bar focus on Reset Sensitivity + language selector
-    nav.settingsRow = 6;
-    nav.settingsAction = 1;
-    setData.draft.languageId = 5;
+    // Phase 8.2.1 Settings: Guitar Tap + Motion Whammy & Star Power + Sensitivities
+    nav.settingsRow = 0;
+    setData.draft.controlMode = settings::ControlMode::GuitarTap;
+    setData.draft.motionWhammy = true;
+    setData.draft.whammySensitivityPct = 140;
+    setData.draft.motionStarPower = true;
+    setData.draft.starPowerSensitivityPct = 120;
     v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_p82_reset_action.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_p821_guitar_tap.bmp").c_str()))
         return 3;
 
     // Phase 5 Custom Songs Manager previews (Library, Delete Confirm, Transfer Server)
