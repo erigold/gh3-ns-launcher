@@ -51,9 +51,14 @@ struct Manifest {
     const char* licensesSha256;
 };
 
-// Trusted release manifest derived from gh3-ns-installer schema 1 (2026.12.21.2)
+// Trusted release manifest derived from gh3-ns-installer schema 1 (2026.12.28.1)
 // and gh3-ns src/supported_dumps.h. Contains only metadata, sizes and digests.
 inline constexpr KnownBuild kKnownBuilds[] = {
+    {"0.6.0",
+     "234146193d5708a07f863a7abaa740578b7a5b598591b9dc0f7540b0fac53598",
+     65853494u,
+     true,
+     {true, false, true, true, true}},
     {"0.5.0-p821-guitar-tap",
      "acfedc28a755876252c47a1e878d123225d88ed4f81171196abf512e93a810e4",
      65853494u,
@@ -167,7 +172,7 @@ inline constexpr CoreDataFile kCoreDataFiles[] = {
 };
 
 inline constexpr Manifest kDefaultManifest = {
-    "2026.12.21.2",
+    "2026.12.28.1",
     kKnownBuilds,
     sizeof(kKnownBuilds) / sizeof(kKnownBuilds[0]),
     kKnownRevisions,

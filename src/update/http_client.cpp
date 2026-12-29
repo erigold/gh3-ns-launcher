@@ -90,11 +90,12 @@ void applyStrictHttpsOptions(CURL* curl, const CurlHttpConfig& cfg, const std::s
     if (!cfg.caBundlePath.empty()) {
         curl_easy_setopt(curl, CURLOPT_CAINFO, cfg.caBundlePath.c_str());
     }
+    curl_easy_setopt(curl, CURLOPT_PROXY, "");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, cfg.connectTimeoutSec);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "GH3-NS-Launcher/0.4.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "GH3-NS-Launcher/" GH3_LAUNCHER_VERSION);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
 }
 

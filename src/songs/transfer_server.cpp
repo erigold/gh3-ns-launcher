@@ -161,7 +161,9 @@ TransferServer::~TransferServer() { stop(); }
 std::string TransferServer::generateSessionCode() {
     uint32_t seed = 0;
 #ifdef __SWITCH__
-    seed = static_cast<uint32_t>(armGetSystemTick() ^ (armGetSystemTick() >> 32));
+    if (R_FAILED(csrngGetRandomBytes(&seed, sizeof(seed)))) {
+        seed = static_cast<uint32_t>(armGetSystemTick() ^ (armGetSystemTick() >> 32));
+    }
 #else
     std::random_device rd;
     seed = rd();
@@ -457,13 +459,21 @@ void TransferServer::handleClient(int fd) {
         return;
     }
 
-    // Verify 6-digit session code BEFORE touching storage
+    // Verify 6-digit session code BEFORE touching storage (constant-time compare)
     std::string expectedCode;
     {
         std::lock_guard<std::mutex> lock(mu_);
         expectedCode = status_.sessionCode;
     }
-    if (headerCode.empty() || headerCode != expectedCode) {
+    bool codeMatch = !headerCode.empty() && headerCode.size() == expectedCode.size();
+    if (codeMatch) {
+        unsigned char diff = 0;
+        for (size_t i = 0; i < expectedCode.size(); ++i) {
+            diff |= static_cast<unsigned char>(headerCode[i] ^ expectedCode[i]);
+        }
+        codeMatch = (diff == 0);
+    }
+    if (!codeMatch) {
         sendHttpResponse(fd, 403, "Forbidden", "application/json",
                          R"({"ok":false,"error":"Invalid or missing session code"})");
         return;

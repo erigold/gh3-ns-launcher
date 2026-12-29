@@ -2,7 +2,7 @@ ifndef DEVKITPRO
 $(error Set DEVKITPRO to the devkitPro installation)
 endif
 OUT ?= build/switch
-VER ?= 0.4.0
+VER ?= 1.0.0
 PORT ?= $(if $(wildcard $(DEVKITPRO)/portlibs/switch/lib/libSDL2.a),$(DEVKITPRO)/portlibs/switch,build/deps/opt/devkitpro/portlibs/switch)
 PYTHON ?= $(if $(wildcard build/env/bin/python),build/env/bin/python,python3)
 ASSETS ?= $(HOME)/Downloads/gh3_ns_launcher_assets

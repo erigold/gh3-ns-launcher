@@ -5,7 +5,7 @@
 #include <string_view>
 
 #ifndef GH3_LAUNCHER_VERSION
-#define GH3_LAUNCHER_VERSION "0.4.0"
+#define GH3_LAUNCHER_VERSION "1.0.0"
 #endif
 
 namespace update {
