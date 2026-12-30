@@ -1209,7 +1209,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
     };
     shade({0, 650, 1280, 70}, 203);
     put(A::strip, -50, 650, 351, 82, 1);
-    if (std::string_view(update::kLauncherVersion) == "1.0.0") {
+    if (std::string_view(update::kLauncherVersion) == "1.0.1") {
         label(K::version, 46, 685, 222, ink);
     } else {
         drawText(std::string("VERSION  ") + update::kLauncherVersion, 46, 672, 222, ink, 0.96f);
@@ -1340,7 +1340,7 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         } else if (checking || !nav.connected) {
             put(A::frets, 534, 305);
         } else if (nav.selected == 7) {
-            if (std::string_view(update::kLauncherVersion) == "1.0.0") {
+            if (std::string_view(update::kLauncherVersion) == "1.0.1") {
                 line(K::launcher, red);
             } else {
                 drawText(std::string("GH3-NS Launcher  ") + update::kLauncherVersion, 366, y - 10,

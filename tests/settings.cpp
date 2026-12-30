@@ -734,8 +734,16 @@ int main() {
         }
     }
 
-    // 15. Phase 8.2.1 & Phase 9 (0.6.0): Guitar Tap mode, 3-way selector, TOML precedence, capability gating
+    // 15. Phase 8.2.1, Phase 9 (0.6.0) & 0.7.0: Guitar Tap mode, 3-way selector, TOML precedence, capability gating
     {
+        auto v070Caps = install::capabilitiesForVerifiedSha256(
+            install::kDefaultManifest,
+            "27975200e72f7b7598016e0472b4c96ebd21160b034dd1e2cf171ca9a6527358");
+        check(v070Caps.independentMotion && !v070Caps.motionStrumming &&
+                  v070Caps.crossLanguageSaves && v070Caps.motionSensitivity &&
+                  v070Caps.guitarTap,
+              "0.7.0 reports full capabilities with motionStrumming=false");
+
         auto p9Caps = install::capabilitiesForVerifiedSha256(
             install::kDefaultManifest,
             "234146193d5708a07f863a7abaa740578b7a5b598591b9dc0f7540b0fac53598");

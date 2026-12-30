@@ -1,8 +1,10 @@
-# GH3-NS Launcher (v1.0.0)
+# GH3-NS Launcher (v1.0.1)
 
-English Nintendo Switch homebrew companion and manager for **GH3-NS 0.6.0** (and prior verified releases including `0.5.0-69d4437`, `0.5.0-a2d52a3`, and `0.5.0-78d777e`).
+English Nintendo Switch homebrew companion and manager for **GH3-NS 0.7.0** (and prior verified releases including `0.6.0`, `0.5.0-69d4437`, `0.5.0-a2d52a3`, and `0.5.0-78d777e`).
 Licensed under **GPL-3.0** (see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md)).
 GH3-NS runs independently without the launcher; the launcher contains zero proprietary game files.
+
+**Maintenance mode:** Active feature development is concluded; future updates are limited to concrete, reproducible defect fixes.
 
 ## Installation
 
@@ -12,12 +14,12 @@ GH3-NS runs independently without the launcher; the launcher contains zero propr
 
 ## Features
 
-- **Launch Game**: Runs mandatory pre-launch SHA-256 verification, closes SDL2/sockets cleanly, and hands off via `envSetNextLoad` to `sdmc:/switch/gh3-nx/gh3-nx.nro`.
+- **Launch Game**: Validates that `sdmc:/switch/gh3-nx/gh3-nx.nro` exists and is structurally valid (`NRO0`), closes SDL2/sockets cleanly, and hands off via `envSetNextLoad` — allowing compatible custom, experimental, and future GH3-NS builds to launch even when their SHA-256 is not in the known catalog.
 - **Installation Status**: Read-only discovery and SHA-256 verification of `gh3-nx.nro`, `default.xex` (`x360-multi5`), core `DATA/` files, custom songs, saves, achievements, and SD card space.
 - **Settings Manager**:
   - **Control Mode**: `Controller` (default gamepad frets `ZL/L/R/ZR/A`, no strum, motion off), `Guitar Strumming` (`A/B/Y/X/L` + D-Pad strum + optional Joy-Con motion), and `Guitar Tap` (Controller frets without strum + Joy-Con motion Whammy & Star Power).
   - **Motion Effects & Sensitivity**: Independent `Motion Whammy` and `Motion Star Power` toggles, independent sensitivity sliders (`50%` – `200%`, default `100%`), and `Reset Sens.`.
-  - **Game Language**: English, German, French, Spanish, Italian (enabled on verified builds with unified Multi5 saves such as `0.6.0`; read-only on `0.5.0-69d4437`).
+  - **Game Language**: English, German, French, Spanish, Italian (enabled on verified builds with unified Multi5 saves such as `0.7.0` and `0.6.0`; read-only on `0.5.0-69d4437`).
   - **Transactional Writes**: Span-preserving TOML patching with SHA-256 verified backups, journaling, external-edit detection, `Discard`, and `Restore Previous`.
 - **Custom Songs & Wireless Transfer**: Browse installed packages with parsed PAK/QB metadata, delete songs with confirmation, or start a local LAN HTTP server protected by a 6-digit session code (`csrngGetRandomBytes`) to upload converted `.zip` song packages from a desktop/mobile browser.
 - **Update Manager**: Queries strict HTTPS manifests (`https://erigold.github.io/gh3-ns-installer/release/launcher-manifest.json` and `manifest.json`) with TLS verification, SHA-256/NRO/NACP validation, automatic `.nro.bak` backup, rollback on fault, and `NextLoad` self-restart for Launcher updates. GH3-NS NRO downloads remain blocked (`public_binaries_authorized: false`) and link to the official web installer.
@@ -43,10 +45,10 @@ cmake --build build/host
 ctest --test-dir build/host --output-on-failure
 ```
 
-For the reproducible Switch NRO (`VER=1.0.0`, requires devkitA64, libnx, SDL2/Mesa/libdrm_nouveau/libcurl/zlib portlibs, and Pillow 13.0.0):
+For the reproducible Switch NRO (`VER=1.0.1`, requires devkitA64, libnx, SDL2/Mesa/libdrm_nouveau/libcurl/zlib portlibs, and Pillow 13.0.0):
 
 ```sh
-make OUT=build/run1 VER=1.0.0
-make OUT=build/run2 VER=1.0.0
+make OUT=build/run1 VER=1.0.1
+make OUT=build/run2 VER=1.0.1
 cmp build/run1/gh3-ns-launcher.nro build/run2/gh3-ns-launcher.nro
 ```
