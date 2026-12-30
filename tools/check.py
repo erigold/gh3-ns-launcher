@@ -14,11 +14,28 @@ def validate(data):
         if offset != end or not length or length % 4096:
             raise ValueError('segment overlap, gap or alignment')
         end += length
-    if end != size or size + 56 + 16384 != len(data):
+    if end != size or end + 56 > len(data):
         raise ValueError('size')
-    if struct.unpack_from('<4sI6Q', data, end) != (b'ASET', 0, 0, 0, 56, 16384, 0, 0):
+    magic, version, icon_off, icon_size, nacp_off, nacp_size, romfs_off, romfs_size = (
+        struct.unpack_from('<4sI6Q', data, end)
+    )
+    if (
+        magic != b'ASET'
+        or version != 0
+        or icon_off != 56
+        or icon_size == 0
+        or nacp_off != 56 + icon_size
+        or nacp_size != 16384
+        or romfs_off != 0
+        or romfs_size != 0
+    ):
         raise ValueError('asset bounds')
-    if not data[end+56:].startswith(b'GH3-NS Launcher\0'):
+    if size + 56 + icon_size + nacp_size != len(data):
+        raise ValueError('size')
+    icon = data[end + icon_off : end + icon_off + icon_size]
+    if not (icon.startswith(b'\xff\xd8\xff') and icon.endswith(b'\xff\xd9')):
+        raise ValueError('icon')
+    if not data[end + nacp_off :].startswith(b'GH3-NS Launcher\0'):
         raise ValueError('title')
     return hashlib.sha256(data).hexdigest()
 

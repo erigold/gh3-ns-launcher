@@ -59,14 +59,18 @@ class Resources(unittest.TestCase):
                     read_run(root)
 
     def test_nro(self):
-        sample = bytearray(12288 + 56 + 16384)
+        icon = Path("resources/icon.jpg").read_bytes()
+        self.assertTrue(icon.startswith(b"\xff\xd8\xff") and icon.endswith(b"\xff\xd9"))
+        nacp_off = 56 + len(icon)
+        sample = bytearray(12288 + nacp_off + 16384)
         sample[16:20] = b"NRO0"
         struct.pack_into("<I", sample, 24, 12288)
         struct.pack_into("<6I", sample, 32, 0, 4096, 4096, 4096, 8192, 4096)
-        struct.pack_into("<4sI6Q", sample, 12288, b"ASET", 0, 0, 0, 56, 16384, 0, 0)
-        sample[12344:12359] = b"GH3-NS Launcher"
+        struct.pack_into("<4sI6Q", sample, 12288, b"ASET", 0, 56, len(icon), nacp_off, 16384, 0, 0)
+        sample[12288 + 56 : 12288 + nacp_off] = icon
+        sample[12288 + nacp_off : 12288 + nacp_off + 15] = b"GH3-NS Launcher"
         validate(sample)
-        for offset in (16, 24, 32, 36, 40, 52, 12288, 12312, 12344):
+        for offset in (16, 24, 32, 36, 40, 52, 12288, 12312, 12288 + 56, 12288 + nacp_off):
             broken = sample.copy()
             broken[offset] ^= 1
             with self.assertRaises(ValueError):

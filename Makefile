@@ -14,6 +14,7 @@ FLAGS := $(EXTRA) -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti
  -Isrc -I$(OUT) -specs=$(NX)/switch.specs -ffile-prefix-map=$(CURDIR)=.
 LIBS := -L$(NX)/lib -lnx
 ENTRY ?= src/platform/switch/main.cpp
+ICON ?= resources/icon.jpg
 APP := $(OUT)/gh3-ns-launcher
 INSTALL_HDRS := src/install/sha256.hpp src/install/paths.hpp src/install/manifest.hpp src/install/filesystem.hpp src/install/manager.hpp src/install/worker.hpp
 SETTINGS_HDRS := src/settings/toml.hpp src/settings/storage.hpp src/settings/manager.hpp
@@ -36,8 +37,8 @@ $(APP).elf: src/ui/view.cpp src/ui/pack.S src/ui/view.hpp src/ui/navigation.hpp 
 	 -L$(PORT)/lib -lSDL2 -lEGL -lglapi -ldrm_nouveau -lcurl -lz $(LIBS) -o $@
 $(APP).nacp: Makefile | $(OUT)
 	$(TOOLS)/nacptool --create 'GH3-NS Launcher' 'erigold' '$(VER)' $@
-$(APP).nro: $(APP).elf $(APP).nacp
-	$(TOOLS)/elf2nro $< $@ --nacp=$(APP).nacp
+$(APP).nro: $(APP).elf $(APP).nacp $(ICON)
+	$(TOOLS)/elf2nro $< $@ --icon=$(ICON) --nacp=$(APP).nacp
 
 audit: $(OUT)/inventory.nro
 $(OUT)/inventory.nro: tests/switch/inventory.cpp Makefile | $(OUT)
