@@ -465,6 +465,33 @@ int main() {
               "unknown build not misclassified");
         check(rep.versionSource == VersionSource::NacpHintOnly && rep.verifiedBuildId.empty(),
               "unknown build keeps NACP hint only");
+        check(isLaunchable(rep), "unknown structurally valid NRO is launchable");
+
+        // Known valid build must remain launchable; missing/corrupted/unverified must be rejected.
+        InstallationReport knownRep = rep;
+        knownRep.state = InstallState::Ready;
+        knownRep.nroHashKnown = true;
+        check(isLaunchable(knownRep), "known valid NRO is launchable");
+
+        InstallationReport missingRep = rep;
+        missingRep.nroExists = false;
+        missingRep.state = InstallState::Incomplete;
+        check(!isLaunchable(missingRep), "missing NRO is not launchable");
+
+        InstallationReport corruptRep = rep;
+        corruptRep.nroStructValid = false;
+        corruptRep.state = InstallState::Corrupted;
+        check(!isLaunchable(corruptRep), "structurally invalid NRO is not launchable");
+
+        InstallationReport badXexRep = rep;
+        badXexRep.xexHashMatchesSupported = false;
+        badXexRep.state = InstallState::Corrupted;
+        check(!isLaunchable(badXexRep), "corrupted XEX is not launchable");
+
+        InstallationReport cancelledRep = rep;
+        cancelledRep.wasCancelled = true;
+        cancelledRep.state = InstallState::Unverified;
+        check(!isLaunchable(cancelledRep), "cancelled verification is not launchable");
     }
 
     // 10. Read errors (mid-stream I/O fault) -> VERIFICATION ERROR

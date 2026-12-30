@@ -29,12 +29,8 @@ Key mapStateToCoreKey(const install::InstallationReport &r) {
     using S = install::InstallState;
     switch (r.state) {
     case S::Ready:
-        if (r.verificationScope == install::VerificationScope::CorePartial &&
-            r.nroHashed && r.xexHashed && r.nroHashKnown && r.xexHashMatchesSupported &&
-            !r.wasCancelled && install::isSafeExecutablePath(r.executablePath)) {
-            return Key::ready;
-        }
-        return Key::invalid;
+    case S::UnknownBuild:
+        return install::isLaunchable(r) ? Key::ready : Key::invalid;
     case S::NotFound:
         return Key::missing;
     case S::Incomplete:
@@ -43,8 +39,6 @@ Key mapStateToCoreKey(const install::InstallationReport &r) {
         return Key::data;
     case S::Corrupted:
         return !r.nroStructValid ? Key::invalid : Key::data;
-    case S::UnknownBuild:
-        return Key::invalid;
     case S::VerificationError:
         return Key::invalid;
     case S::Unverified:
@@ -690,7 +684,7 @@ int main(int argc, char **argv) {
                 }
                 platform.statusData.verifying = false;
                 bool launchNow = !workerDiscoverOnly && preLaunchPending &&
-                                 platform.statusData.report.state == install::InstallState::Ready;
+                                 install::isLaunchable(platform.statusData.report);
                 preLaunchPending = false;
                 workerDiscoverOnly = false;
                 platform.statusData.preLaunchVerifying = false;

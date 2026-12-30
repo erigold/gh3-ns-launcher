@@ -178,6 +178,17 @@ struct InstallationReport {
     std::vector<CandidateInstall> alternatives;
 };
 
+// Launch gate: requires an existing, structurally valid NRO at a safe path and
+// verified supported game data, regardless of whether the NRO's SHA-256 is in
+// kKnownBuilds[] (permits earlier, newer, experimental, and user-built NROs).
+inline bool isLaunchable(const InstallationReport& r) {
+    return (r.state == InstallState::Ready || r.state == InstallState::UnknownBuild) &&
+           r.verificationScope == VerificationScope::CorePartial &&
+           r.nroExists && r.nroStructValid && r.nroHashed &&
+           r.xexHashed && r.xexHashMatchesSupported &&
+           !r.wasCancelled && isSafeExecutablePath(r.executablePath);
+}
+
 struct VerificationProgress {
     VerificationPhase phase = VerificationPhase::Idle;
     uint64_t bytesDone = 0;

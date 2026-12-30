@@ -1140,10 +1140,11 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
 
     bool hasReport = statusData && statusData->hasReport;
     bool verifying = statusData && statusData->verifying;
-    bool valid = status == K::ready;
     bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
                       status != K::notApp && status != K::noNext;
-    bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild;
+    bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild &&
+                        status != K::notApp && status != K::noNext;
+    bool valid = status == K::ready && !unknownBuild;
     A badge = verifying                      ? A::update_yellow
               : valid                        ? A::ready_green
               : (unverified || unknownBuild) ? A::update_yellow
@@ -1153,6 +1154,12 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         drawText(formatVerification(*statusData), 769, 352, 412, amber, 0.95f);
     } else if (valid) {
         label(K::verified, 769, 363, 412, ink);
+    } else if (unknownBuild) {
+        if (hasReport && !statusData->report.nroNacpVersion.empty()) {
+            drawText("GH3-NS  " + statusData->report.nroNacpVersion, 726, 536, 438, ink, 0.95f);
+        } else {
+            drawText(app::text(K::stateUnknownBuild), 726, 536, 438, amber, 0.95f);
+        }
     } else if (unverified) {
         drawText(app::text(K::valFastCheck), 769, 350, 412, amber, 1.05f);
     } else if (unknownBuild) {
@@ -1179,6 +1186,12 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
             drawText("GH3-NS  " + statusData->report.verifiedBuildId, 726, 536, 438, ink, 0.95f);
         } else {
             label(K::detected, 726, 548, 438, ink);
+        }
+    } else if (unknownBuild) {
+        if (hasReport && !statusData->report.nroNacpVersion.empty()) {
+            drawText("GH3-NS  " + statusData->report.nroNacpVersion, 726, 536, 438, ink, 0.95f);
+        } else {
+            drawText(app::text(K::stateUnknownBuild), 726, 536, 438, amber, 0.95f);
         }
     } else if (unverified) {
         drawText(app::text(K::valVerifyFirst), 726, 536, 438, ink, 0.88f);
