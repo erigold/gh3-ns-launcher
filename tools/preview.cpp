@@ -12,11 +12,8 @@ static ui::StatusViewData sampleReady() {
     r.nroStructValid = r.xexStructValid = r.xexSupported = true;
     r.nroSize = 65734710;
     r.xexSize = 10858496;
-    r.nroHashed = r.nroHashKnown = r.nroSizeMatchesManifest = true;
     r.xexHashed = r.xexHashMatchesSupported = true;
-    r.versionSource = install::VersionSource::ManifestSha256;
-    r.verifiedBuildId = "0.5.0-69d4437";
-    r.verificationScope = install::VerificationScope::CorePartial;
+    r.nroNacpVersion = "0.7.1-builder";
     r.dataDirsChecked = r.dataDirsPresent = 11;
     r.dataCoreFilesChecked = r.dataCoreFilesMatched = 8;
     r.customSongsDirExists = true;
@@ -82,14 +79,13 @@ int main(int argc, char **argv) {
             return 3;
     }
 
-    // Phase 8.2.1 Settings states: Controller, Guitar Strumming, Guitar Tap + descriptions
+    // Settings with the three control modes and independent motion.
     nav.selected = 2;
     nav.detail = true;
     nav.settingsRow = 0;
     nav.settingsAction = 0;
     setData.independentMotion = true;
-    setData.crossLanguageSaves = true;
-    setData.motionSensitivity = true;
+    nav.setSettingsSensitivity(true);
     setData.guitarTap = true;
     setData.saved.controlMode = settings::ControlMode::Controller;
     setData.draft = setData.saved;
@@ -98,7 +94,7 @@ int main(int argc, char **argv) {
     if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/19_settings_controller_default.bmp").c_str()))
         return 3;
 
-    // Phase 8.2.1 Settings: Guitar Strumming + Independent Motion + Custom Sensitivities
+    // Guitar Strumming with independent motion and custom sensitivities.
     nav.settingsRow = 0;
     setData.draft.controlMode = settings::ControlMode::GuitarStrumming;
     setData.draft.motionWhammy = true;
@@ -107,10 +103,10 @@ int main(int argc, char **argv) {
     setData.draft.starPowerSensitivityPct = 60;
     v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_p821_guitar_strumming.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/20_settings_guitar_strumming.bmp").c_str()))
         return 3;
 
-    // Phase 8.2.1 Settings: Guitar Tap + Motion Whammy & Star Power + Sensitivities
+    // Guitar Tap with both effects on and custom sensitivities.
     nav.settingsRow = 0;
     setData.draft.controlMode = settings::ControlMode::GuitarTap;
     setData.draft.motionWhammy = true;
@@ -119,7 +115,7 @@ int main(int argc, char **argv) {
     setData.draft.starPowerSensitivityPct = 120;
     v.draw(nav, app::Key::ready, false, &readyData, &setData);
     SDL_RenderPresent(v.renderer);
-    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_p821_guitar_tap.bmp").c_str()))
+    if (SDL_SaveBMP(surface, (std::string(argv[2]) + "/21_settings_guitar_tap.bmp").c_str()))
         return 3;
 
     // Phase 5 Custom Songs Manager previews (Library, Delete Confirm, Transfer Server)

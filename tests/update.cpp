@@ -374,12 +374,12 @@ int main() {
         install::InstallationReport ir{};
         ir.nroExists = true;
         ir.executablePath = tmpDir + "/gh3.nro";
-        ir.nroHashed = true;
-        ir.nroSha256 = "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7";
-        ir.verifiedBuildId = "0.5.0-69d4437";
+        ir.nroStructValid = true;
+        ir.nroNacpVersion = "0.5.0-builder";
 
         auto rep = mgr.checkForUpdates(&ir);
-        check(rep.gh3.status == update::UpdateStatus::UpToDate, "gh3 up to date");
+        check(rep.gh3.status == update::UpdateStatus::UpToDate &&
+                  rep.gh3.installedVersion == "0.5.0", "local build matches the published release version");
         check(!rep.gh3.directInstallSupported && rep.gh3.requiresInstaller, "gh3 installer only");
         check(rep.launcher.status == update::UpdateStatus::UpToDate, "launcher up to date");
         check(!rep.launcher.directInstallSupported, "no install when up to date");
@@ -403,18 +403,21 @@ int main() {
         install::InstallationReport ir{};
         ir.nroExists = true;
         ir.executablePath = tmpDir + "/gh3.nro";
-        ir.nroHashed = true;
-        ir.nroSha256 = "2eefc6099493c88182e77ff4fb2f1a5a4a2582f592d14b6420600233da521c4a";
-        ir.verifiedBuildId = "0.5.0-a2d52a3";
+        ir.nroStructValid = true;
+        ir.nroNacpVersion = "0.4.0-local";
 
         auto rep = mgr.checkForUpdates(&ir);
         check(rep.gh3.status == update::UpdateStatus::UpdateAvailable, "gh3 update available");
         check(!rep.gh3.directInstallSupported && rep.gh3.requiresInstaller, "gh3 blocked direct install");
         check(rep.launcher.status == update::UpdateStatus::UpToDate, "downgrade refused");
 
-        // Unknown GH3 build
-        ir.nroSha256 = std::string(64, 'a');
-        ir.verifiedBuildId.clear();
+        ir.nroNacpVersion = "2.0.0-local";
+        auto newer = mgr.checkForUpdates(&ir);
+        check(newer.gh3.status == update::UpdateStatus::UpToDate &&
+                  newer.gh3.installedVersion == "2.0.0",
+              "future local builds are reported without downgrading");
+
+        ir.nroNacpVersion.clear();
         auto repUnk = mgr.checkForUpdates(&ir);
         check(repUnk.gh3.status == update::UpdateStatus::UnknownInstalledVersion, "gh3 unknown build");
     }

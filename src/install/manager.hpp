@@ -19,31 +19,16 @@ enum class InstallState {
     Incomplete,
     Corrupted,
     Unsupported,
-    UnknownBuild,
     VerificationError,
-    Unverified,
     Ready,
-};
-
-enum class VerificationScope {
-    None,        // Discovery and header/layout checks only (no SHA-256 yet)
-    CorePartial, // NRO + XEX SHA-256 + core manifest DATA sizes (not full 3.58 GB hash)
 };
 
 enum class VerificationPhase {
     Idle,
     Discovering,
-    HashingNro,
     HashingXex,
-    CheckingData,
     Completed,
     Cancelled,
-};
-
-enum class VersionSource {
-    None,
-    NacpHintOnly,
-    ManifestSha256,
 };
 
 enum class NroError {
@@ -80,6 +65,7 @@ struct DiscoveryConfig {
     size_t maxAlternatives = 16;
     bool scanAlternatives = true;
     std::string nroOverride;
+    bool inspectControls = false;
 };
 
 struct InstallationReport {
@@ -124,6 +110,8 @@ struct InstallationReport {
     bool nroStructValid = false;
     uint64_t nroSize = 0;
     uint32_t nroCodeSize = 0;
+    uint32_t nroReadOnlyOffset = 0;
+    uint32_t nroReadOnlySize = 0;
     bool nroHasAsset = false;
     NroError nroError = NroError::None;
     std::string nroNacpName;
@@ -147,17 +135,10 @@ struct InstallationReport {
     bool xexSupported = false;
     bool xexKnownUnsupported = false;
 
-    // 4. Version identification
-    VersionSource versionSource = VersionSource::None;
-    std::string verifiedBuildId;
+    bool supportsControlSettings = false;
+    BuildCapabilities controlCapabilities{};
 
-    // 5. Cryptographic and manifest verification
-    VerificationScope verificationScope = VerificationScope::None;
-    bool nroHashed = false;
-    std::string nroSha256;
-    bool nroHashKnown = false;
-    bool nroSizeMatchesManifest = false;
-
+    // Exact disc revision required by the port, independent of the NRO.
     bool xexHashed = false;
     std::string xexSha256;
     bool xexHashMatchesSupported = false;
@@ -178,13 +159,9 @@ struct InstallationReport {
     std::vector<CandidateInstall> alternatives;
 };
 
-// Launch gate: requires an existing, structurally valid NRO at a safe path and
-// verified supported game data, regardless of whether the NRO's SHA-256 is in
-// kKnownBuilds[] (permits earlier, newer, experimental, and user-built NROs).
+// NextLoad requires a valid local layout and the disc revision supported by GH3-NS.
 inline bool isLaunchable(const InstallationReport& r) {
-    return (r.state == InstallState::Ready || r.state == InstallState::UnknownBuild) &&
-           r.verificationScope == VerificationScope::CorePartial &&
-           r.nroExists && r.nroStructValid && r.nroHashed &&
+    return r.state == InstallState::Ready && r.nroExists && r.nroStructValid &&
            r.xexHashed && r.xexHashMatchesSupported &&
            !r.wasCancelled && isSafeExecutablePath(r.executablePath);
 }
@@ -193,18 +170,11 @@ struct VerificationProgress {
     VerificationPhase phase = VerificationPhase::Idle;
     uint64_t bytesDone = 0;
     uint64_t bytesTotal = 0;
-    unsigned filesChecked = 0;
-    unsigned filesTotal = 0;
     bool cancelled = false;
 
     unsigned percent() const {
         if (phase == VerificationPhase::Completed) return 100;
-        if (bytesTotal == 0) return phase == VerificationPhase::CheckingData ? 95 : 0;
-        uint64_t pct = (bytesDone * 95u) / bytesTotal;
-        if (phase == VerificationPhase::CheckingData && filesTotal > 0) {
-            pct = 95u + (static_cast<uint64_t>(filesChecked) * 5u) / filesTotal;
-        }
-        return pct > 100u ? 100u : static_cast<unsigned>(pct);
+        return bytesTotal == 0 ? 0 : static_cast<unsigned>((bytesDone * 99u) / bytesTotal);
     }
 };
 
@@ -232,7 +202,7 @@ public:
                                   InstallationReport& report);
 
     // Compute final InstallState from the separated evidence fields.
-    static InstallState classify(const InstallationReport& report, const Manifest& manifest);
+    static InstallState classify(const InstallationReport& report);
 
     // Pure helper matching gh3-ns custom_songs IsDlTextPakName.
     static bool isDlTextPakName(std::string_view name);
@@ -248,6 +218,7 @@ private:
     void inspectSavesAndAchievements(InstallationReport& report) const;
     void inspectCustomSongs(InstallationReport& report) const;
     void inspectDataDirs(InstallationReport& report) const;
+    void inspectControlSettings(InstallationReport& report) const;
 
     const ReadOnlyFs& fs_;
     const Manifest& manifest_;
@@ -269,7 +240,7 @@ public:
     const InstallationReport& report() const { return report_; }
 
 private:
-    bool finishFileHash(bool isNro);
+    void finishFileHash();
     void closeHandle();
 
     const Manager& manager_;
@@ -279,9 +250,6 @@ private:
     VerificationPhase phase_ = VerificationPhase::Idle;
     uint64_t bytesDone_ = 0;
     uint64_t bytesTotal_ = 0;
-    uint64_t currentFileBytes_ = 0;
-    uint64_t currentFileExpected_ = 0;
-    size_t dataFileIndex_ = 0;
     std::unique_ptr<ReadHandle> handle_;
     Sha256 sha_;
     std::vector<uint8_t> buffer_;

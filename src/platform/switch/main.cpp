@@ -29,8 +29,7 @@ Key mapStateToCoreKey(const install::InstallationReport &r) {
     using S = install::InstallState;
     switch (r.state) {
     case S::Ready:
-    case S::UnknownBuild:
-        return install::isLaunchable(r) ? Key::ready : Key::invalid;
+        return Key::ready;
     case S::NotFound:
         return Key::missing;
     case S::Incomplete:
@@ -41,8 +40,6 @@ Key mapStateToCoreKey(const install::InstallationReport &r) {
         return !r.nroStructValid ? Key::invalid : Key::data;
     case S::VerificationError:
         return Key::invalid;
-    case S::Unverified:
-        return Key::checking;
     }
     return Key::invalid;
 }
@@ -52,8 +49,9 @@ Key mapSettingsErrorKey(settings::SettingsError err) {
     switch (err) {
     case E::NotFound: return Key::setErrNotFound;
     case E::InvalidToml: return Key::setErrInvalidToml;
-    case E::IncompatibleCombination: return Key::setCoupledNote;
-    case E::UnsupportedFeature: return Key::setStrumNotice;
+    case E::IncompatibleCombination: return Key::setErrCombination;
+    case E::UnsupportedFeature: return Key::setErrUnsupported;
+    case E::ProtectedSetting: return Key::setErrProtectedSetting;
     case E::ConflictingProviders: return Key::setErrConflict;
     case E::ExternalModification: return Key::setErrExternal;
     case E::InsufficientSpace: return Key::setErrSpace;
@@ -97,6 +95,7 @@ struct Switch final : Services {
     ui::UpdatesViewData updatesData{};
     ui::AchievementsViewData achData{};
     std::string settingsBaselineSha;
+    std::string settingsDiagnostic;
     std::string userRootOverride;
     std::string nroOverride;
     std::string selfNroPath;
@@ -333,6 +332,13 @@ struct Metrics {
                discoveryUs / 1e3, verifyUs / 1e3, cancelUs / 1e3);
         printf("  %s   %.2f / %.2f / %.2f\n", text(Key::statSettingsIo),
                settingsLoadUs / 1e3, settingsApplyUs / 1e3, settingsRestoreUs / 1e3);
+        const auto &report = platform.statusData.report;
+        if (!report.nroNacpVersion.empty())
+            printf("  GH3 NACP version: %s\n", report.nroNacpVersion.c_str());
+        if (report.xexHashed)
+            printf("  Game data SHA-256: %s\n", report.xexSha256.c_str());
+        if (!platform.settingsDiagnostic.empty())
+            printf("  Settings: %s\n", platform.settingsDiagnostic.c_str());
         printf("  %s   %.2f / %.2f / %llu\n", text(Key::statSongsIo),
                songScanUs / 1e3, songDeleteUs / 1e3,
                static_cast<unsigned long long>(songTransferMs));
@@ -555,20 +561,18 @@ int main(int argc, char **argv) {
     };
 
     auto loadSettingsState = [&]() {
-        const auto caps = platform.statusData.hasReport && platform.statusData.report.nroHashed
-                              ? install::capabilitiesForVerifiedSha256(
-                                    install::kDefaultManifest, platform.statusData.report.nroSha256)
-                              : install::BuildCapabilities{};
+        const auto &report = platform.statusData.report;
+        const auto &caps = report.controlCapabilities;
         platform.settingsMgr.setCapabilities(caps);
         u64 t0 = now();
         auto res = platform.settingsMgr.load();
+        platform.settingsDiagnostic = res.detail;
         metrics.settingsLoadUs = now() - t0;
         auto &sd = platform.settingsData;
         sd.loaded = true;
         sd.hasBackup = res.hasValidBackup;
         sd.independentMotion = caps.independentMotion;
-        sd.crossLanguageSaves = caps.crossLanguageSaves;
-        sd.motionSensitivity = caps.motionSensitivity;
+        nav.setSettingsSensitivity(caps.motionSensitivity);
         sd.guitarTap = caps.guitarTap;
         if (res.error != settings::SettingsError::Ok) {
             sd.loadFailed = true;
@@ -576,6 +580,16 @@ int main(int argc, char **argv) {
             sd.messageIsError = true;
             sd.messageIsOk = false;
             sd.messageKey = mapSettingsErrorKey(res.error);
+            platform.settingsBaselineSha.clear();
+            return;
+        }
+        if (!report.supportsControlSettings) {
+            sd.loadFailed = true;
+            sd.hasMessage = true;
+            sd.messageIsError = true;
+            sd.messageIsOk = false;
+            sd.messageKey = Key::setErrUnsupported;
+            platform.settingsDiagnostic = "Control settings were not identified in the NRO";
             platform.settingsBaselineSha.clear();
             return;
         }
@@ -621,7 +635,7 @@ int main(int argc, char **argv) {
         }
     };
 
-    auto startAsyncRefresh = [&]() {
+    auto startAsyncRefresh = [&](bool inspectControls = false) {
         if (platform.worker.running()) {
             platform.worker.stopAndJoin();
             platform.statusData.verifying = false;
@@ -631,10 +645,20 @@ int main(int argc, char **argv) {
         workerStartUs = now();
         cancelStartUs = 0;
         workerDiscoverOnly = true;
-        if (platform.worker.startDiscover(platform.manager, platform.discoveryCfg)) {
+        auto cfg = platform.discoveryCfg;
+        cfg.inspectControls = inspectControls;
+        if (platform.worker.startDiscover(platform.manager, cfg)) {
             platform.statusData.verifying = true;
             platform.statusData.progress = platform.worker.progress();
+        } else {
+            platform.statusData.report = platform.manager.discover(cfg);
         }
+    };
+
+    auto openSettings = [&]() {
+        startAsyncRefresh(true);
+        nav.settingsChecking = platform.statusData.verifying;
+        if (!nav.settingsChecking) loadSettingsState();
     };
 
     auto cancelVerification = [&]() {
@@ -683,6 +707,10 @@ int main(int argc, char **argv) {
                     platform.statusData.hasReport = true;
                 }
                 platform.statusData.verifying = false;
+                if (nav.settingsChecking) {
+                    nav.settingsChecking = false;
+                    if (nav.detail && nav.selected == 2) loadSettingsState();
+                }
                 bool launchNow = !workerDiscoverOnly && preLaunchPending &&
                                  install::isLaunchable(platform.statusData.report);
                 preLaunchPending = false;
@@ -838,12 +866,12 @@ int main(int argc, char **argv) {
         } else if (action == ui::Intent::cancel) {
             cancelVerification();
         } else if (action == ui::Intent::refresh) {
-            startAsyncRefresh();
-            if (nav.detail && nav.selected == 2) loadSettingsState();
+            if (nav.detail && nav.selected == 2) openSettings();
+            else startAsyncRefresh();
             if (nav.detail && nav.selected == 3) refreshSongsLibrary(false);
             if (nav.detail && nav.selected == 5) loadAchievementsState();
         } else if (action == ui::Intent::openSettings) {
-            loadSettingsState();
+            openSettings();
         } else if (action == ui::Intent::openSongs || action == ui::Intent::songsRefresh) {
             refreshSongsLibrary(false);
         } else if (action == ui::Intent::songsStartTransfer) {
@@ -895,70 +923,37 @@ int main(int argc, char **argv) {
                 sd.hasMessage = false;
                 sd.messageIsError = false;
                 sd.messageIsOk = false;
-                if (nav.settingsRow == 0) {
+                if (nav.settingsRow == ui::controlModeRow) {
                     sd.draft.controlMode = settings::SettingsManager::nextControlMode(
                         sd.draft.controlMode, nav.lastToggleDir, sd.guitarTap);
                     if (sd.draft.controlMode == settings::ControlMode::Controller) {
                         sd.draft.motionWhammy = false;
                         sd.draft.motionStarPower = false;
                     }
-                } else if (nav.settingsRow == 1) {
-                    if (sd.draft.controlMode == settings::ControlMode::Controller) {
-                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
-                        sd.draft.motionWhammy = true;
-                    } else {
-                        sd.draft.motionWhammy = !sd.draft.motionWhammy;
-                    }
-                } else if (nav.settingsRow == 2) {
-                    if (sd.motionSensitivity) {
-                        sd.draft.whammySensitivityPct = settings::SettingsManager::stepSensitivity(
-                            sd.draft.whammySensitivityPct, nav.lastToggleDir);
-                    } else {
+                } else if (nav.settingsRow == ui::whammyRow || nav.settingsRow == ui::starPowerRow) {
+                    if (!settings::SettingsManager::controlModeSupportsMotion(sd.draft.controlMode)) {
                         sd.hasMessage = true;
-                        sd.messageKey = Key::setSensLockedNotice;
-                    }
-                } else if (nav.settingsRow == 3) {
-                    if (sd.draft.controlMode == settings::ControlMode::Controller) {
-                        sd.draft.controlMode = settings::ControlMode::GuitarStrumming;
-                        sd.draft.motionStarPower = true;
+                        sd.messageKey = Key::setMotionNeedsGuitar;
                     } else {
-                        sd.draft.motionStarPower = !sd.draft.motionStarPower;
+                        bool &enabled = nav.settingsRow == ui::whammyRow
+                                            ? sd.draft.motionWhammy : sd.draft.motionStarPower;
+                        enabled = !enabled;
                     }
-                } else if (nav.settingsRow == 4) {
-                    if (sd.motionSensitivity) {
-                        sd.draft.starPowerSensitivityPct =
-                            settings::SettingsManager::stepSensitivity(
-                                sd.draft.starPowerSensitivityPct, nav.lastToggleDir);
-                    } else {
-                        sd.hasMessage = true;
-                        sd.messageKey = Key::setSensLockedNotice;
-                    }
-                } else if (nav.settingsRow == 5) {
-                    if (sd.crossLanguageSaves) {
-                        sd.draft.languageId = settings::SettingsManager::nextLanguage(
-                            sd.draft.languageId, nav.lastToggleDir);
-                    } else {
-                        sd.hasMessage = true;
-                        sd.messageKey = Key::setLangNotice;
-                    }
+                } else if (nav.settingsSensitivity) {
+                    int &pct = nav.settingsRow == ui::whammySensitivityRow
+                                   ? sd.draft.whammySensitivityPct : sd.draft.starPowerSensitivityPct;
+                    pct = settings::SettingsManager::stepSensitivity(pct, nav.lastToggleDir);
                 }
             }
         } else if (action == ui::Intent::settingsResetSensitivity) {
             auto &sd = platform.settingsData;
-            if (!sd.loadFailed) {
-                if (sd.motionSensitivity) {
-                    sd.draft.whammySensitivityPct = settings::kSensitivityDefaultPct;
-                    sd.draft.starPowerSensitivityPct = settings::kSensitivityDefaultPct;
-                    sd.hasMessage = true;
-                    sd.messageIsError = false;
-                    sd.messageIsOk = true;
-                    sd.messageKey = Key::setSensResetOk;
-                } else {
-                    sd.hasMessage = true;
-                    sd.messageIsError = false;
-                    sd.messageIsOk = false;
-                    sd.messageKey = Key::setSensLockedNotice;
-                }
+            if (!sd.loadFailed && nav.settingsSensitivity) {
+                sd.draft.whammySensitivityPct = settings::kSensitivityDefaultPct;
+                sd.draft.starPowerSensitivityPct = settings::kSensitivityDefaultPct;
+                sd.hasMessage = true;
+                sd.messageIsError = false;
+                sd.messageIsOk = true;
+                sd.messageKey = Key::setSensResetOk;
             }
         } else if (action == ui::Intent::settingsApply) {
             auto &sd = platform.settingsData;
@@ -984,6 +979,7 @@ int main(int argc, char **argv) {
                         if (res.error == settings::SettingsError::ExternalModification) {
                             loadSettingsState();
                         }
+                        platform.settingsDiagnostic = res.detail;
                         sd.hasMessage = true;
                         sd.messageIsError = true;
                         sd.messageIsOk = false;
@@ -1003,7 +999,7 @@ int main(int argc, char **argv) {
         } else if (action == ui::Intent::settingsRestore) {
             auto &sd = platform.settingsData;
             u64 t0 = now();
-            auto res = platform.settingsMgr.restorePrevious();
+            auto res = platform.settingsMgr.restorePrevious(true);
             metrics.settingsRestoreUs = now() - t0;
             if (res.error == settings::SettingsError::Ok) {
                 loadSettingsState();
@@ -1012,6 +1008,7 @@ int main(int argc, char **argv) {
                 sd.messageIsOk = true;
                 sd.messageKey = Key::setRestoredOk;
             } else {
+                platform.settingsDiagnostic = res.detail;
                 sd.hasMessage = true;
                 sd.messageIsError = true;
                 sd.messageIsOk = false;

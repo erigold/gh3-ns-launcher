@@ -5,7 +5,7 @@
 #include <string_view>
 
 #ifndef GH3_LAUNCHER_VERSION
-#define GH3_LAUNCHER_VERSION "1.0.1"
+#define GH3_LAUNCHER_VERSION "1.0.2"
 #endif
 
 namespace update {
@@ -73,6 +73,13 @@ inline int compareSemVer(const SemVer& a, const SemVer& b) {
     if (a.suffix.empty() && !b.suffix.empty()) return 1;
     if (!a.suffix.empty() && b.suffix.empty()) return -1;
     return 0;
+}
+
+// GH3-NS appends the source revision or builder label to its NACP release version.
+inline std::string_view gh3ReleaseVersion(std::string_view displayVersion) {
+    const auto release = displayVersion.substr(0, displayVersion.find_first_of("-+"));
+    SemVer version;
+    return parseSemVer(release, version) ? release : std::string_view{};
 }
 
 inline bool isValidSha256Hex(std::string_view s) {

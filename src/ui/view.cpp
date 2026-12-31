@@ -23,9 +23,7 @@ K stateKey(install::InstallState state) {
     case S::Incomplete: return K::stateIncomplete;
     case S::Corrupted: return K::stateCorrupted;
     case S::Unsupported: return K::stateUnsupported;
-    case S::UnknownBuild: return K::stateUnknownBuild;
     case S::VerificationError: return K::stateVerifyError;
-    case S::Unverified: return K::stateUnverified;
     }
     return K::stateVerifyError;
 }
@@ -34,8 +32,6 @@ int stateColor(install::InstallState state) {
     using S = install::InstallState;
     switch (state) {
     case S::Ready: return green;
-    case S::Unverified:
-    case S::UnknownBuild: return amber;
     default: return red;
     }
 }
@@ -44,23 +40,13 @@ A stateBadge(install::InstallState state) {
     using S = install::InstallState;
     switch (state) {
     case S::Ready: return A::ready_green;
-    case S::Unverified:
-    case S::UnknownBuild: return A::update_yellow;
     default: return A::error_red;
     }
 }
 
 std::string formatVersion(const install::InstallationReport &r) {
-    if (r.versionSource == install::VersionSource::ManifestSha256 && !r.verifiedBuildId.empty()) {
-        return r.verifiedBuildId + " (" + app::text(K::valManifestOk) + ")";
-    }
-    if (r.versionSource == install::VersionSource::NacpHintOnly && !r.nroNacpVersion.empty()) {
-        return r.nroNacpVersion + " (" + app::text(K::valNacpHint) + ")";
-    }
-    if (r.state == install::InstallState::UnknownBuild) {
-        return app::text(K::stateUnknownBuild);
-    }
-    return app::text(K::valUnknown);
+    const auto version = update::gh3ReleaseVersion(r.nroNacpVersion);
+    return version.empty() ? app::text(K::valUnknown) : std::string(version);
 }
 
 std::string formatPath(const install::InstallationReport &r) {
@@ -79,17 +65,8 @@ std::string formatExec(const install::InstallationReport &r) {
     if (r.hadIoError && r.nroError == install::NroError::ReadError) return app::text(K::valReadError);
     if (!r.nroExists) return app::text(K::valMissingNro);
     if (!r.nroStructValid) return app::text(K::valNroCorrupt);
-    std::string sizeStr = install::Manager::formatBytes(r.nroSize);
-    if (r.nroHashed && r.nroHashKnown && r.nroSizeMatchesManifest) {
-        return std::string(app::text(K::valNroVerified)) + " - " + sizeStr;
-    }
-    if (r.nroHashed && !r.nroHashKnown) {
-        return std::string(app::text(K::valNroUnknown)) + " - " + sizeStr;
-    }
-    if (r.nroHashed && !r.nroSizeMatchesManifest) {
-        return std::string(app::text(K::valNroCorrupt)) + " - " + sizeStr;
-    }
-    return std::string(app::text(K::valStructOk)) + " - " + sizeStr;
+    if (r.nroNacpName == update::kLauncherProductName) return app::text(K::valWrongNro);
+    return std::string(app::text(K::valStructOk)) + " - " + install::Manager::formatBytes(r.nroSize);
 }
 
 std::string formatGameData(const install::InstallationReport &r) {
@@ -110,14 +87,9 @@ std::string formatGameData(const install::InstallationReport &r) {
         return buf;
     }
     char buf[128];
-    if (r.xexHashed && r.xexHashMatchesSupported) {
-        std::snprintf(buf, sizeof buf, "%s (%u/%u %s, %u/%u %s)", app::text(K::valMulti5Ok),
-                      r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs),
-                      r.dataCoreFilesMatched, r.dataCoreFilesChecked, app::text(K::valCore));
-    } else {
-        std::snprintf(buf, sizeof buf, "%s (%u/%u %s)", app::text(K::valMulti5Unver),
-                      r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs));
-    }
+    std::snprintf(buf, sizeof buf, "%s (%u/%u %s, %u/%u %s)", app::text(K::valMulti5Ok),
+                  r.dataDirsPresent, r.dataDirsChecked, app::text(K::valDirs),
+                  r.dataCoreFilesMatched, r.dataCoreFilesChecked, app::text(K::valCore));
     return buf;
 }
 
@@ -160,9 +132,7 @@ std::string formatVerification(const StatusViewData &data) {
         const char *phaseText = app::text(K::valVerifying);
         switch (p.phase) {
         case install::VerificationPhase::Discovering: phaseText = app::text(K::valDiscovering); break;
-        case install::VerificationPhase::HashingNro: phaseText = app::text(K::valHashNro); break;
         case install::VerificationPhase::HashingXex: phaseText = app::text(K::valHashXex); break;
-        case install::VerificationPhase::CheckingData: phaseText = app::text(K::valCheckData); break;
         default: break;
         }
         char buf[96];
@@ -173,9 +143,8 @@ std::string formatVerification(const StatusViewData &data) {
     if (r.wasCancelled) return app::text(K::valCancelled);
     if (r.hadPathError || r.pathEscapeDetected) return app::text(K::valPathError);
     if (r.hadIoError) return app::text(K::valReadError);
-    if (r.verificationScope == install::VerificationScope::CorePartial) {
-        return app::text(K::valCorePartial);
-    }
+    if (r.xexHashMatchesSupported) return app::text(K::valCorePartial);
+    if (r.xexHashed) return app::text(K::valXexCorrupt);
     return app::text(K::valUnverified);
 }
 
@@ -333,7 +302,7 @@ void View::drawInstallStatusModal(const Navigation &nav, K /*status*/, const Sta
         {K::fieldStatus, app::text(stateKey(r.state)), stateColor(r.state)},
         {K::fieldVersion, formatVersion(r), ink},
         {K::fieldPath, formatPath(r), ink},
-        {K::fieldExec, formatExec(r), r.nroStructValid ? ink : red},
+        {K::fieldExec, formatExec(r), r.nroStructValid && r.nroNacpName != update::kLauncherProductName ? ink : red},
         {K::fieldData, formatGameData(r),
          (r.xexSupported && r.gameDataDirExists && r.dataCoreFilesSizeMismatch == 0 &&
           r.dataCoreFilesMissing == 0 && r.dataDirsPresent == r.dataDirsChecked)
@@ -408,8 +377,12 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     put(A::tape, 96, 12);
     put(A::tape, 1072, 534);
 
-    // Header + status badge
     label(K::settings, 236, 126, 360, ink, 38);
+    put(A::rule, 236, 152, 756, 7);
+    if (nav.settingsChecking) {
+        drawText(app::text(K::setCheckingBuild), 252, 176, 732, ink, 0.92f);
+        return;
+    }
     bool pending = data.hasPending();
     bool hasErr = data.loadFailed || data.messageIsError;
     A badge = hasErr ? A::error_red : (pending ? A::update_yellow : A::ready_green);
@@ -417,7 +390,6 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     int badgeCol = hasErr ? red : (pending ? amber : green);
     put(badge, 694, 112, 28, 28);
     drawText(app::text(badgeKey), 730, 113, 260, badgeCol, 1.0f);
-    put(A::rule, 236, 152, 756, 7);
 
     const bool isMotionMode =
         settings::SettingsManager::controlModeSupportsMotion(data.draft.controlMode);
@@ -437,55 +409,29 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
     std::string starVal =
         isMotionMode ? app::text(data.draft.motionStarPower ? K::setEnabled : K::setDisabled)
                      : app::text(K::setOffGuitarOnly);
-    std::string whammySensVal =
-        data.motionSensitivity
-            ? (std::string("< ") +
-               settings::SettingsManager::formatSensitivityLabel(data.draft.whammySensitivityPct) +
-               " >")
-            : app::text(K::setSensLocked);
-    std::string starSensVal =
-        data.motionSensitivity
-            ? (std::string("< ") +
-               settings::SettingsManager::formatSensitivityLabel(
-                   data.draft.starPowerSensitivityPct) +
-               " >")
-            : app::text(K::setSensLocked);
-    std::string langVal =
-        data.crossLanguageSaves
-            ? (std::string("< ") + settings::SettingsManager::languageName(data.draft.languageId) +
-               " >")
-            : (std::string(settings::SettingsManager::languageName(data.draft.languageId)) +
-               " - " + app::text(K::setLangLocked));
+    auto sensitivityValue = [](int pct) {
+        return "< " + settings::SettingsManager::formatSensitivityLabel(pct) + " >";
+    };
 
     struct SettingRow {
         K labelKey;
         std::string value;
         int valColor;
-        bool editable;
     };
-    SettingRow rows[6] = {
-        {K::setControlMode, modeVal, isMotionMode ? green : ink, !data.loadFailed},
+    SettingRow rows[settingsActionsRow] = {
+        {K::setControlMode, modeVal, isMotionMode ? green : ink},
         {K::setMotionWhammy, whammyVal,
-         (isMotionMode && data.draft.motionWhammy) ? green : ink, !data.loadFailed},
-        {K::setWhammySens, whammySensVal,
-         (data.motionSensitivity && data.draft.whammySensitivityPct != settings::kSensitivityDefaultPct)
-             ? green
-             : ink,
-         !data.loadFailed && data.motionSensitivity},
-        {K::setMotionStar, starVal,
-         (isMotionMode && data.draft.motionStarPower) ? green : ink, !data.loadFailed},
-        {K::setStarPowerSens, starSensVal,
-         (data.motionSensitivity && data.draft.starPowerSensitivityPct != settings::kSensitivityDefaultPct)
-             ? green
-             : ink,
-         !data.loadFailed && data.motionSensitivity},
-        {K::setLanguage, langVal, data.crossLanguageSaves ? green : ink,
-         !data.loadFailed && data.crossLanguageSaves},
+         (isMotionMode && data.draft.motionWhammy) ? green : ink},
+        {K::setWhammySens, sensitivityValue(data.draft.whammySensitivityPct),
+         data.draft.whammySensitivityPct != settings::kSensitivityDefaultPct ? green : ink},
+        {K::setMotionStar, starVal, (isMotionMode && data.draft.motionStarPower) ? green : ink},
+        {K::setStarPowerSens, sensitivityValue(data.draft.starPowerSensitivityPct),
+         data.draft.starPowerSensitivityPct != settings::kSensitivityDefaultPct ? green : ink},
     };
 
-    const int rowY[6] = {160, 220, 256, 292, 328, 364};
-    for (int i = 0; i < 6; ++i) {
-        const int y = rowY[i];
+    int y = 160;
+    for (int i = 0; i < settingsActionsRow; ++i) {
+        if (!nav.settingsRowVisible(i)) continue;
         bool active = (nav.settingsRow == i);
         if (active) {
             put(A::selected, 234, y - 3, 758, 36, -0.3);
@@ -497,9 +443,10 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
         }
         drawText(app::text(rows[i].labelKey), 252, y + 4, 250, active ? paper : red, 0.84f);
         drawText(rows[i].value, 514, y + 4, 464, active ? paper : rows[i].valColor, 0.82f);
-        if (i == 0) {
+        if (i == controlModeRow) {
             drawText(app::text(modeDescKey), 252, 196, 732, ink, 0.76f);
         }
+        y += i == controlModeRow ? 60 : 36;
     }
 
     put(A::rule, 236, 406, 756, 6);
@@ -533,23 +480,26 @@ void View::drawSettingsModal(const Navigation &nav, const SettingsViewData &data
         app::text(K::setRestoreShort),
         app::text(K::back),
     };
-    const int btnX[5] = {236, 376, 540, 672, 882};
     const int btnW[5] = {132, 156, 124, 202, 110};
+    int x = 236;
     for (int i = 0; i < 5; ++i) {
-        bool active = (nav.settingsRow == 6 && nav.settingsAction == i);
+        if (!nav.settingsActionVisible(i)) continue;
+        const int width = btnW[i] + (nav.settingsSensitivity ? 0 : 41);
+        bool active = (nav.settingsRow == settingsActionsRow && nav.settingsAction == i);
         if (active) {
-            put(A::selected, btnX[i], 480, btnW[i], 46, -0.5);
-            put(A::pick, btnX[i] - 16, 488, 28, 28, 8);
+            put(A::selected, x, 480, width, 46, -0.5);
+            put(A::pick, x - 16, 488, 28, 28, 8);
         } else {
-            SDL_Rect box{btnX[i], 484, btnW[i], 38};
+            SDL_Rect box{x, 484, width, 38};
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, 22);
             SDL_RenderFillRect(renderer, &box);
             SDL_SetRenderDrawColor(renderer, 33, 29, 25, 160);
             SDL_RenderDrawRect(renderer, &box);
         }
         int tw = measureText(btnLabels[i], 0.82f);
-        int tx = btnX[i] + std::max(8, (btnW[i] - tw) / 2);
-        drawText(btnLabels[i], tx, 493, btnW[i] - 14, active ? paper : ink, 0.82f);
+        int tx = x + std::max(8, (width - tw) / 2);
+        drawText(btnLabels[i], tx, 493, width - 14, active ? paper : ink, 0.82f);
+        x += width + 8;
     }
 }
 
@@ -1140,30 +1090,13 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
 
     bool hasReport = statusData && statusData->hasReport;
     bool verifying = statusData && statusData->verifying;
-    bool unverified = hasReport && statusData->report.state == install::InstallState::Unverified &&
-                      status != K::notApp && status != K::noNext;
-    bool unknownBuild = hasReport && statusData->report.state == install::InstallState::UnknownBuild &&
-                        status != K::notApp && status != K::noNext;
-    bool valid = status == K::ready && !unknownBuild;
-    A badge = verifying                      ? A::update_yellow
-              : valid                        ? A::ready_green
-              : (unverified || unknownBuild) ? A::update_yellow
-                                             : A::error_red;
+    const bool canLaunch = status == K::ready;
+    const A badge = verifying ? A::update_yellow : canLaunch ? A::ready_green : A::error_red;
     put(badge, 726, 351, 29, 29);
     if (verifying) {
         drawText(formatVerification(*statusData), 769, 352, 412, amber, 0.95f);
-    } else if (valid) {
+    } else if (canLaunch) {
         label(K::verified, 769, 363, 412, ink);
-    } else if (unknownBuild) {
-        if (hasReport && !statusData->report.nroNacpVersion.empty()) {
-            drawText("GH3-NS  " + statusData->report.nroNacpVersion, 726, 536, 438, ink, 0.95f);
-        } else {
-            drawText(app::text(K::stateUnknownBuild), 726, 536, 438, amber, 0.95f);
-        }
-    } else if (unverified) {
-        drawText(app::text(K::valFastCheck), 769, 350, 412, amber, 1.05f);
-    } else if (unknownBuild) {
-        drawText(app::text(K::stateUnknownBuild), 769, 350, 412, amber, 1.05f);
     } else {
         label(K::checkFailed, 769, 363, 412, ink);
     }
@@ -1181,20 +1114,13 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
             SDL_SetRenderDrawColor(renderer, 157, 32, 29, 235);
             SDL_RenderFillRect(renderer, &fill);
         }
-    } else if (valid) {
-        if (hasReport && !statusData->report.verifiedBuildId.empty()) {
-            drawText("GH3-NS  " + statusData->report.verifiedBuildId, 726, 536, 438, ink, 0.95f);
+    } else if (canLaunch && hasReport) {
+        const auto version = update::gh3ReleaseVersion(statusData->report.nroNacpVersion);
+        if (version.empty()) {
+            drawText(app::text(K::valUnknown), 726, 536, 438, ink, 0.95f);
         } else {
-            label(K::detected, 726, 548, 438, ink);
+            drawText("GH3-NS  " + std::string(version), 726, 536, 438, ink, 0.95f);
         }
-    } else if (unknownBuild) {
-        if (hasReport && !statusData->report.nroNacpVersion.empty()) {
-            drawText("GH3-NS  " + statusData->report.nroNacpVersion, 726, 536, 438, ink, 0.95f);
-        } else {
-            drawText(app::text(K::stateUnknownBuild), 726, 536, 438, amber, 0.95f);
-        }
-    } else if (unverified) {
-        drawText(app::text(K::valVerifyFirst), 726, 536, 438, ink, 0.88f);
     } else if (hasReport && status != K::notApp && status != K::noNext && status != K::failed) {
         drawText(app::text(stateKey(statusData->report.state)), 726, 536, 438,
                  stateColor(statusData->report.state), 0.95f);
@@ -1218,7 +1144,6 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
         put(button, x, 669);
         label(key, x + 43, 685, width, paper);
     };
-    bool canLaunch = (valid || unverified);
     if (!nav.detail || (nav.selected == 0 && canLaunch) || nav.selected == 1 || nav.selected == 2 ||
         nav.selected == 3 || nav.selected == 4 || nav.selected == 5 || nav.selected == 6)
         hint(A::button_a, nav.detail && nav.selected == 0 && canLaunch ? K::confirm : K::select,
@@ -1365,21 +1290,14 @@ void View::draw(const Navigation &nav, K status, bool checking, const StatusView
                 line(status, red);
             }
             line(K::unchanged);
-        } else if (nav.selected == 1) {
-            line(K::detected, red);
-            line(K::hash);
-            line(K::supported);
-            line(K::directory);
-            line(K::verified, red);
         } else {
-            if (hasReport && !statusData->report.verifiedBuildId.empty()) {
-                drawText("GH3-NS  " + statusData->report.verifiedBuildId, 366, y - 10, 548, red,
-                         1.0f);
+            if (hasReport) {
+                drawText("GH3-NS  " + formatVersion(statusData->report), 366, y - 10, 548, red, 1.0f);
                 y += 41;
             } else {
                 line(K::detected, red);
             }
-            line(unverified ? K::valVerifyFirst : K::confirmHint);
+            line(K::confirmHint);
             put(A::button_a, 365, 385, 42, 42, 0, ink);
             label(K::confirm, 424, 406, 204, ink);
             put(A::button_b, 644, 385, 42, 42, 0, ink);

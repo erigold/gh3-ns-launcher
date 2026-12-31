@@ -1,5 +1,5 @@
 #include "backup/manager.hpp"
-#include "install/manifest.hpp"
+#include "install/manager.hpp"
 #include "install/paths.hpp"
 #include "install/sha256.hpp"
 #include "settings/storage.hpp"
@@ -399,14 +399,13 @@ Status execute(Job &j, Report &r) {
         if (!complete) return Status::Blocked;
     }
     if (!j.executable.empty()) {
-        auto st = fs.stat(j.executable);
-        pair<uint64_t, string> info{st.size, ""};
-        if (!st.isFile || !install::isContainedInRoot(j.root, j.executable) ||
-            !transfer(j, j.executable, "", info))
+        install::InstallationReport executable;
+        if (!install::isContainedInRoot(j.root, j.executable)) return Status::Incompatible;
+        const auto st = fs.stat(j.executable);
+        if (!st.isFile || !install::Manager::validateNroHeader(fs, j.executable, st.size, executable) ||
+            executable.nroNacpName == "GH3-NS Launcher")
             return Status::Incompatible;
-        auto build = install::findBuildBySha256(install::kDefaultManifest, info.second);
-        if (!build) return Status::Incompatible;
-        j.version = build->id;
+        j.version = executable.nroNacpVersion;
     }
     auto start = micros();
     Files current;

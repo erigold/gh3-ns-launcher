@@ -45,11 +45,16 @@ enum class SongsSubmode {
     deleteConfirm = 1,
     transfer = 2,
 };
+enum SettingsRow {
+    controlModeRow, whammyRow, whammySensitivityRow, starPowerRow, starPowerSensitivityRow,
+    settingsActionsRow
+};
 struct Navigation {
     int selected = 0;
     int statusAction = 0;   // Installation Status: 0 = Verify/Cancel, 1 = Refresh, 2 = Back
-    int settingsRow = 0;    // Settings: 0=ControlMode, 1=Whammy, 2=WhammySens, 3=StarPower, 4=StarPowerSens, 5=Language, 6=Actions
+    int settingsRow = controlModeRow;
     int settingsAction = 0; // Settings Actions: 0=Apply, 1=ResetSens, 2=Discard, 3=Restore, 4=Back
+    bool settingsChecking = false, settingsSensitivity = false;
     int lastToggleDir = 1;  // -1 when toggled Left, +1 when toggled Right or A
     SongsSubmode songsMode = SongsSubmode::library;
     int songIndex = 0;       // Selected song index in library
@@ -61,6 +66,17 @@ struct Navigation {
     bool backupConfirm = false, backupBusy = false;
     int achIndex = 0;        // Selected achievement index in filtered view
     bool detail = false, connected = false;
+
+    bool settingsRowVisible(int row) const {
+        return settingsSensitivity || (row != whammySensitivityRow && row != starPowerSensitivityRow);
+    }
+    bool settingsActionVisible(int action) const { return settingsSensitivity || action != 1; }
+    void setSettingsSensitivity(bool supported) {
+        settingsSensitivity = supported;
+        if (!settingsRowVisible(settingsRow)) settingsRow = controlModeRow;
+        if (!settingsActionVisible(settingsAction)) settingsAction = 0;
+    }
+
     Intent step(Input in, uint64_t ms, bool verifying = false, int songCount = 0,
                 bool updating = false, bool restartReady = false, int achCount = 0) {
         if (backupBusy) {
@@ -153,14 +169,20 @@ struct Navigation {
             hRepeat = ms + (hDirection == hdir ? 130 : 370);
         }
         if (detail && selected == 2) {
+            if (settingsChecking) return Intent::none;
             if (dir && (direction != dir || ms >= repeat)) {
-                settingsRow = (settingsRow + dir + 7) % 7;
+                constexpr int count = settingsActionsRow + 1;
+                do {
+                    settingsRow = (settingsRow + dir + count) % count;
+                } while (!settingsRowVisible(settingsRow));
                 repeat = ms + (direction == dir ? 130 : 370);
             }
             if (hdir && (hDirection != hdir || ms >= hRepeat)) {
                 hRepeat = ms + (hDirection == hdir ? 130 : 370);
-                if (settingsRow == 6) {
-                    settingsAction = (settingsAction + hdir + 5) % 5;
+                if (settingsRow == settingsActionsRow) {
+                    do {
+                        settingsAction = (settingsAction + hdir + 5) % 5;
+                    } while (!settingsActionVisible(settingsAction));
                 } else {
                     direction = dir;
                     hDirection = hdir;
@@ -221,7 +243,7 @@ struct Navigation {
                 }
                 if (selected == 1) statusAction = 0;
                 if (selected == 2) {
-                    settingsRow = 0;
+                    settingsRow = controlModeRow;
                     settingsAction = 0;
                     return Intent::openSettings;
                 }
@@ -250,7 +272,7 @@ struct Navigation {
                     return Intent::refresh;
                 detail = false;
             } else if (selected == 2) {
-                if (settingsRow < 6) {
+                if (settingsRow != settingsActionsRow) {
                     lastToggleDir = 1;
                     return Intent::settingsToggle;
                 }

@@ -41,26 +41,12 @@ ui::StatusViewData makeFixture(install::InstallState st) {
         return d;
     }
     r.xexStructValid = r.xexSupported = true;
-    if (st == install::InstallState::UnknownBuild) {
-        r.nroHashed = true;
-        r.nroHashKnown = false;
-        r.xexHashed = r.xexHashMatchesSupported = true;
-        r.verificationScope = install::VerificationScope::CorePartial;
-        r.dataCoreFilesChecked = r.dataCoreFilesMatched = 8;
-        r.versionSource = install::VersionSource::NacpHintOnly;
-        r.nroNacpVersion = "0.5.1-dev";
-        return d;
-    }
     if (st == install::InstallState::VerificationError) {
         r.hadIoError = true;
         r.nroError = install::NroError::ReadError;
         return d;
     }
-    r.nroHashed = r.nroHashKnown = r.nroSizeMatchesManifest = true;
     r.xexHashed = r.xexHashMatchesSupported = true;
-    r.verificationScope = install::VerificationScope::CorePartial;
-    r.verifiedBuildId = "0.5.0-69d4437";
-    r.versionSource = install::VersionSource::ManifestSha256;
     r.dataCoreFilesChecked = r.dataCoreFilesMatched = 8;
     r.customSongPackages = 7;
     r.mergedCatalogExists = r.mergedCatalogValid = true;
@@ -76,7 +62,7 @@ ui::StatusViewData makeFixture(install::InstallState st) {
 int main() {
     using S = install::InstallState;
     constexpr S states[] = {S::NotFound, S::Incomplete, S::Corrupted,
-                            S::Unsupported, S::UnknownBuild, S::VerificationError};
+                            S::Unsupported, S::Ready, S::VerificationError};
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
@@ -98,7 +84,7 @@ int main() {
         nav.connected = i != 6;
         nav.detail = true;
         auto fx = makeFixture(states[i % 6]);
-        v.draw(nav, app::Key::badNro, false, &fx);
+        v.draw(nav, fx.report.state == S::Ready ? app::Key::ready : app::Key::badNro, false, &fx);
         SDL_RenderPresent(v.renderer);
     }
 }
