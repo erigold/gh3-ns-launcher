@@ -63,6 +63,19 @@ std::string readRootString(const TomlDocument& doc, std::string_view key, bool& 
     return e->value.strVal;
 }
 
+bool readLanguage(const TomlDocument& doc, uint32_t& id, bool& explicitOut) {
+    const auto* lang = doc.findRoot("user_language");
+    explicitOut = lang != nullptr;
+    if (!lang) {
+        id = 1;
+        return true;
+    }
+    if (lang->value.type != TomlType::Int || lang->value.intVal < 0 || lang->value.intVal > 255)
+        return false;
+    id = static_cast<uint32_t>(lang->value.intVal);
+    return true;
+}
+
 int readRootSensitivityPct(const TomlDocument& doc,
                            std::string_view key,
                            bool& explicitOut,
@@ -421,17 +434,10 @@ LoadOutcome SettingsManager::load() const {
     out.hadConflictingProviders = (providerCount > 1);
 
     // Read-only user_language parsing
-    if (const auto* lang = doc.findRoot("user_language")) {
-        if (lang->value.type != TomlType::Int || lang->value.intVal < 0 || lang->value.intVal > 255) {
-            out.error = SettingsError::InvalidToml;
-            out.detail = "Invalid user_language value in gh3.toml";
-            return out;
-        }
-        out.current.languageExplicit = true;
-        out.current.languageId = static_cast<uint32_t>(lang->value.intVal);
-    } else {
-        out.current.languageExplicit = false;
-        out.current.languageId = 1; // Runtime default English
+    if (!readLanguage(doc, out.current.languageId, out.current.languageExplicit)) {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Invalid user_language value in gh3.toml";
+        return out;
     }
 
     bool motionActive =
@@ -615,14 +621,10 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
     // Check read-only vs editable user_language policy against verified build capabilities
     uint32_t currentLangId = 1;
     bool currentLangExplicit = false;
-    if (const auto* lang = doc.findRoot("user_language")) {
-        if (lang->value.type != TomlType::Int || lang->value.intVal < 0 || lang->value.intVal > 255) {
-            out.error = SettingsError::InvalidToml;
-            out.detail = "Invalid user_language value in gh3.toml";
-            return out;
-        }
-        currentLangExplicit = true;
-        currentLangId = static_cast<uint32_t>(lang->value.intVal);
+    if (!readLanguage(doc, currentLangId, currentLangExplicit)) {
+        out.error = SettingsError::InvalidToml;
+        out.detail = "Invalid user_language value in gh3.toml";
+        return out;
     }
     const bool languageChanged = (desired.languageId != currentLangId);
     if (languageChanged && !config_.capabilities.crossLanguageSaves) {
@@ -656,7 +658,7 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
                                formatSensitivityToml(desired.starPowerSensitivityPct)});
         }
     }
-    if (config_.capabilities.crossLanguageSaves && (languageChanged || currentLangExplicit)) {
+    if (languageChanged) {
         patches.push_back({"user_language", std::to_string(desired.languageId)});
     }
     std::string newText;
@@ -765,7 +767,7 @@ ApplyOutcome SettingsManager::apply(const ControlSettings& desired,
     return out;
 }
 
-ApplyOutcome SettingsManager::restorePrevious() const {
+ApplyOutcome SettingsManager::restorePrevious(bool preserveLanguage) const {
     ApplyOutcome out;
     if (!pathsSafe()) {
         out.error = SettingsError::InvalidPath;
@@ -792,8 +794,26 @@ ApplyOutcome SettingsManager::restorePrevious() const {
     }
 
     std::string curData;
-    if (fs_.readAll(config_.configPath, curData) == install::FsError::Ok) {
+    const auto readErr = fs_.readAll(config_.configPath, curData);
+    if (readErr == install::FsError::Ok) {
         out.oldSha256 = sha256String(curData);
+    }
+    if (preserveLanguage && readErr != install::FsError::NotFound) {
+        const auto current = parseToml(curData);
+        const auto backup = parseToml(bakData);
+        const auto* currentLanguage = current.findRoot("user_language");
+        const auto* backupLanguage = backup.findRoot("user_language");
+        if (readErr != install::FsError::Ok || !current.valid) {
+            out.error = SettingsError::InvalidToml;
+            out.detail = "Unable to verify the current language before restoring settings";
+            return out;
+        }
+        if ((currentLanguage == nullptr) != (backupLanguage == nullptr) ||
+            (currentLanguage && currentLanguage->value != backupLanguage->value)) {
+            out.error = SettingsError::ProtectedSetting;
+            out.detail = "Previous configuration would change user_language";
+            return out;
+        }
     }
     out.newSha256 = bakSha;
     out.backupSha256 = bakSha;

@@ -43,8 +43,6 @@ public:
         p.phase = static_cast<VerificationPhase>(phase_.load(std::memory_order_relaxed));
         p.bytesDone = bytesDone_.load(std::memory_order_relaxed);
         p.bytesTotal = bytesTotal_.load(std::memory_order_relaxed);
-        p.filesChecked = filesChecked_.load(std::memory_order_relaxed);
-        p.filesTotal = filesTotal_.load(std::memory_order_relaxed);
         p.cancelled = cancelled_.load(std::memory_order_relaxed);
         return p;
     }
@@ -83,9 +81,6 @@ private:
         phase_.store(static_cast<int>(VerificationPhase::Discovering), std::memory_order_relaxed);
         bytesDone_.store(0, std::memory_order_relaxed);
         bytesTotal_.store(0, std::memory_order_relaxed);
-        filesChecked_.store(0, std::memory_order_relaxed);
-        filesTotal_.store(static_cast<unsigned>(manager.manifest().coreDataFileCount),
-                          std::memory_order_relaxed);
         cancelled_.store(false, std::memory_order_relaxed);
         finished_.store(false, std::memory_order_release);
         active_ = true;
@@ -132,16 +127,12 @@ private:
             phase_.store(static_cast<int>(p.phase), std::memory_order_relaxed);
             bytesDone_.store(p.bytesDone, std::memory_order_relaxed);
             bytesTotal_.store(p.bytesTotal, std::memory_order_relaxed);
-            filesChecked_.store(p.filesChecked, std::memory_order_relaxed);
-            filesTotal_.store(p.filesTotal, std::memory_order_relaxed);
             cancelled_.store(p.cancelled, std::memory_order_relaxed);
         }
         auto p = job_->progress();
         phase_.store(static_cast<int>(p.phase), std::memory_order_relaxed);
         bytesDone_.store(p.bytesDone, std::memory_order_relaxed);
         bytesTotal_.store(p.bytesTotal, std::memory_order_relaxed);
-        filesChecked_.store(p.filesChecked, std::memory_order_relaxed);
-        filesTotal_.store(p.filesTotal, std::memory_order_relaxed);
         cancelled_.store(p.cancelled, std::memory_order_relaxed);
         finished_.store(true, std::memory_order_release);
     }
@@ -165,8 +156,6 @@ private:
     std::atomic<int> phase_{static_cast<int>(VerificationPhase::Idle)};
     std::atomic<uint64_t> bytesDone_{0};
     std::atomic<uint64_t> bytesTotal_{0};
-    std::atomic<unsigned> filesChecked_{0};
-    std::atomic<unsigned> filesTotal_{0};
     std::atomic<bool> cancelled_{false};
     std::atomic<bool> finished_{false};
     bool active_ = false;

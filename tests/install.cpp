@@ -38,20 +38,42 @@ static void putBe32(std::vector<uint8_t>& buf, size_t off, uint32_t v) {
     buf[off + 3] = uint8_t(v & 0xffu);
 }
 
-static std::vector<uint8_t> makeValidNro(const char* nacpVersion, uint8_t salt = 0) {
-    constexpr uint32_t codeSize = 12288; // 3 x 4096
+static std::vector<uint8_t> makeValidNro(const char* nacpVersion, uint8_t salt = 0,
+                                         bool modernControls = false,
+                                         const char* title = "Guitar Hero III: Legends of Rock") {
+    constexpr uint32_t roOffset = 4096;
+    const uint32_t roSize = modernControls ? 132u * 1024u : 4096u;
+    const uint32_t codeSize = roOffset + roSize + 4096u;
     constexpr uint64_t nacpSize = 16384;
-    std::vector<uint8_t> out(codeSize + 56 + nacpSize, 0);
+    std::vector<uint8_t> out(codeSize + (nacpVersion ? 56 + nacpSize : 0), 0);
     std::memcpy(out.data() + 16, "NRO0", 4);
     putLe32(out, 20, 0);
     putLe32(out, 24, codeSize);
     putLe32(out, 32, 0);
     putLe32(out, 36, 4096);
-    putLe32(out, 40, 4096);
-    putLe32(out, 44, 4096);
-    putLe32(out, 48, 8192);
+    putLe32(out, 40, roOffset);
+    putLe32(out, 44, roSize);
+    putLe32(out, 48, roOffset + roSize);
     putLe32(out, 52, 4096);
-    out[100] = salt;
+    out[100] = salt; // Synthetic fixture identity.
+    size_t cursor = roOffset;
+    auto addMarker = [&](const char* marker) {
+        const size_t size = std::strlen(marker) + 1;
+        std::memcpy(out.data() + cursor, marker, size);
+        cursor += size;
+    };
+    for (auto marker : {"gh3_renderer", "input_guitar_alt", "input_guitar_motion_physical"})
+        addMarker(marker);
+    if (modernControls) {
+        for (auto marker : {"input_control_mode", "guitar_tap", "input_guitar_motion_physical_whammy",
+                            "input_guitar_motion_physical_star_power", "input_guitar_motion_star_power_sensitivity"})
+            addMarker(marker);
+        // The Whammy option crosses a read-chunk boundary.
+        cursor = roOffset + 128u * 1024u - 10u;
+        addMarker("input_guitar_motion_whammy_sensitivity");
+    }
+    if (!nacpVersion) return out;
+
     // ASET header
     std::memcpy(out.data() + codeSize, "ASET", 4);
     putLe32(out, codeSize + 4, 0);
@@ -62,7 +84,6 @@ static std::vector<uint8_t> makeValidNro(const char* nacpVersion, uint8_t salt =
     putLe64(out, codeSize + 40, 0);
     putLe64(out, codeSize + 48, 0);
     // NACP name and display version
-    const char* title = "Guitar Hero III: Legends of Rock";
     std::memcpy(out.data() + codeSize + 56, title, std::strlen(title));
     std::memcpy(out.data() + codeSize + 56 + 0x3060, nacpVersion, std::strlen(nacpVersion));
     return out;
@@ -269,7 +290,6 @@ int main() {
     std::string nroSha = hashBytes(nroBytes);
     std::string xexSha = hashBytes(xexBytes);
 
-    KnownBuild testBuilds[1] = {{"0.5.0-test", nroSha.c_str(), nroBytes.size(), true}};
     KnownXexRevision testRevs[2] = {
         {"x360-multi5", "Multi5", 0x415607F7u, 0x2C5FAD73u, 0x82136950u, xexBytes.size(),
          xexSha.c_str(), true},
@@ -280,7 +300,7 @@ int main() {
         {"SCRIPTS/ENGINE/engine_params.qb.xen", 64},
     };
     Manifest testManifest = {
-        "test-1", testBuilds, 1, testRevs, 2, kRequiredDataDirs,
+        "test-1", testRevs, 2, kRequiredDataDirs,
         sizeof(kRequiredDataDirs) / sizeof(kRequiredDataDirs[0]), testCore, 2, 0, ""};
 
     PosixReadOnlyFs posixFs;
@@ -304,11 +324,11 @@ int main() {
         cfg.switchRoot = swRoot.string();
         Manager mgr(posixFs, testManifest);
 
-        // Fast discovery must NOT claim READY before SHA-256!
+        // Discovery classifies the local layout, while launch still checks the game data.
         auto fast = mgr.discover(cfg);
-        check(fast.state == InstallState::Unverified, "fast discovery returns Unverified");
-        check(fast.verificationScope == VerificationScope::None, "fast scope is None");
-        check(fast.versionSource == VersionSource::NacpHintOnly, "fast version is NACP hint only");
+        check(fast.state == InstallState::Ready, "valid local layout is Ready");
+        check(!isLaunchable(fast), "handoff still requires checking default.xex");
+        check(!fast.xexHashed, "discovery has not streamed the disc executable");
         check(fast.nroNacpVersion == "0.5.0-test", "NACP version parsed");
         check(fast.customSongPackages == 7, "7 custom song packages detected");
         check(fast.mergedCatalogExists && fast.mergedCatalogValid, "merged catalog detected");
@@ -323,14 +343,14 @@ int main() {
         VerificationJob job(mgr, cfg);
         unsigned steps = 0;
         while (job.step(4096)) ++steps;
-        check(steps >= 4, "verification ran incrementally");
+        check(steps >= 2, "disc verification ran incrementally");
         check(job.progress().percent() == 100, "progress reached 100%");
         const auto& rep = job.report();
         check(rep.state == InstallState::Ready, "verified install is Ready");
-        check(rep.verificationScope == VerificationScope::CorePartial, "explicit partial scope");
-        check(rep.versionSource == VersionSource::ManifestSha256, "manifest SHA-256 version");
-        check(rep.verifiedBuildId == "0.5.0-test", "verified build ID");
-        check(rep.nroSha256 == nroSha && rep.xexSha256 == xexSha, "digests match");
+        check(rep.nroNacpVersion == "0.5.0-test" && rep.xexSha256 == xexSha,
+              "NACP version is retained after checking the disc");
+        check(isLaunchable(rep) && job.progress().bytesTotal == xexBytes.size(),
+              "NextLoad verified only the disc executable");
         check(rep.dataCoreFilesMatched == 2 && rep.dataCoreFilesMissing == 0 &&
                   rep.dataCoreFilesSizeMismatch == 0,
               "core DATA files matched");
@@ -449,49 +469,46 @@ int main() {
               "USA Rev 1 XEX -> Unsupported");
     }
 
-    // 9. Unknown valid NRO build -> UNKNOWN BUILD (NEVER corrupted or unsupported!)
+    // 9. Compatible NROs with new content, a future version, or no NACP.
     {
         TempFixture fx;
         fs::path inst = fx.root / "gh3-nx";
-        auto customNro = makeValidNro("0.6.0-dev", 99);
+        auto customNro = makeValidNro("0.5.0-local", 99, true);
+        check(hashBytes(customNro) != nroSha, "custom NRO fixture has different bytes");
         populateValidInstall(inst, customNro, xexBytes, testCore, 2);
         DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
+        cfg.inspectControls = true;
         Manager mgr(posixFs, testManifest);
-        VerificationJob job(mgr, cfg);
-        while (job.step(4096)) {}
-        const auto& rep = job.report();
-        check(rep.state == InstallState::UnknownBuild, "unknown valid NRO -> UnknownBuild");
-        check(rep.state != InstallState::Corrupted && rep.state != InstallState::Unsupported,
-              "unknown build not misclassified");
-        check(rep.versionSource == VersionSource::NacpHintOnly && rep.verifiedBuildId.empty(),
-              "unknown build keeps NACP hint only");
-        check(isLaunchable(rep), "unknown structurally valid NRO is launchable");
+        auto rep = mgr.discover(cfg);
+        check(rep.state == InstallState::Ready && rep.supportsControlSettings,
+              "custom build is recognized before disc verification");
+        check(rep.controlCapabilities.guitarTap && rep.controlCapabilities.independentMotion &&
+                  rep.controlCapabilities.motionSensitivity && !rep.controlCapabilities.motionStrumming,
+              "capabilities come from complete option names, including split reads");
 
-        // Known valid build must remain launchable; missing/corrupted/unverified must be rejected.
-        InstallationReport knownRep = rep;
-        knownRep.state = InstallState::Ready;
-        knownRep.nroHashKnown = true;
-        check(isLaunchable(knownRep), "known valid NRO is launchable");
+        for (auto version : {"0.5.0-local", "2.0.0-local", static_cast<const char*>(nullptr)}) {
+            writeFile(inst / "gh3-nx.nro", makeValidNro(version, 99, true));
+            VerificationJob job(mgr, cfg);
+            while (job.step(4096)) {}
+            const auto& result = job.report();
+            check(result.state == InstallState::Ready && isLaunchable(result),
+                  "valid local, future and versionless builds can launch");
+            check(result.nroNacpVersion == (version ? version : ""),
+                  "NACP version is independent of launch eligibility");
+            check(result.controlCapabilities.guitarTap && result.controlCapabilities.motionSensitivity,
+                  "the supported options also work without NACP");
+        }
 
-        InstallationReport missingRep = rep;
-        missingRep.nroExists = false;
-        missingRep.state = InstallState::Incomplete;
-        check(!isLaunchable(missingRep), "missing NRO is not launchable");
-
-        InstallationReport corruptRep = rep;
-        corruptRep.nroStructValid = false;
-        corruptRep.state = InstallState::Corrupted;
-        check(!isLaunchable(corruptRep), "structurally invalid NRO is not launchable");
-
-        InstallationReport badXexRep = rep;
-        badXexRep.xexHashMatchesSupported = false;
-        badXexRep.state = InstallState::Corrupted;
-        check(!isLaunchable(badXexRep), "corrupted XEX is not launchable");
-
-        InstallationReport cancelledRep = rep;
-        cancelledRep.wasCancelled = true;
-        cancelledRep.state = InstallState::Unverified;
-        check(!isLaunchable(cancelledRep), "cancelled verification is not launchable");
+        writeFile(inst / "gh3-nx.nro", makeValidNro("2.0.0", 99));
+        rep = mgr.discover(cfg);
+        check(rep.state == InstallState::Ready && rep.supportsControlSettings &&
+                  !rep.controlCapabilities.guitarTap && !rep.controlCapabilities.independentMotion &&
+                  !rep.controlCapabilities.motionSensitivity,
+              "version claims do not enable unsupported controls");
+        writeFile(inst / "gh3-nx.nro", makeValidNro("1.0.2", 99, true, "GH3-NS Launcher"));
+        rep = mgr.discover(cfg);
+        check(rep.state == InstallState::Unsupported && !rep.supportsControlSettings && !isLaunchable(rep),
+              "a launcher at the game path is incompatible");
     }
 
     // 10. Read errors (mid-stream I/O fault) -> VERIFICATION ERROR
@@ -500,7 +517,7 @@ int main() {
         fs::path inst = fx.root / "gh3-nx";
         populateValidInstall(inst, nroBytes, xexBytes, testCore, 2);
         FaultFs ffs;
-        ffs.failReadSubstr = "gh3-nx.nro";
+        ffs.failReadSubstr = "default.xex";
         ffs.failReadAfterCalls = 1; // fail during SHA-256 streaming after header/first chunk
         DiscoveryConfig cfg{inst.string(), fx.root.string(), 64, 16, false, ""};
         Manager mgr(ffs, testManifest);
@@ -555,8 +572,8 @@ int main() {
         job.cancel();
         check(!job.step(4096), "cancelled job stops immediately");
         check(job.progress().phase == VerificationPhase::Cancelled, "phase is Cancelled");
-        check(job.report().wasCancelled && job.report().state == InstallState::Unverified,
-              "cancelled job stays Unverified");
+        check(job.report().wasCancelled && !isLaunchable(job.report()),
+              "a cancelled job cannot hand off to the runtime");
 
         // Background worker test
         VerificationWorker worker;

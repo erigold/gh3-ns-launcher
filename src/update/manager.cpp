@@ -358,6 +358,7 @@ bool UpdateManager::parseGh3Manifest(std::string_view jsonText, Gh3ManifestInfo&
     const JsonValue* builds = root.find("builds");
     if (!builds || !builds->isArray()) return false;
     bool foundDefault = false;
+    std::string latestNroSha256;
     for (const auto& b : builds->arrVal) {
         if (!b.isObject()) continue;
         const JsonValue* id = b.find("id");
@@ -367,17 +368,7 @@ bool UpdateManager::parseGh3Manifest(std::string_view jsonText, Gh3ManifestInfo&
             if (const JsonValue* nro = files->find("nro"); nro && nro->isObject()) {
                 if (const JsonValue* sha = nro->find("sha256");
                     sha && sha->isString() && isValidSha256Hex(sha->strVal)) {
-                    out.latestNroSha256 = toLowerHex(sha->strVal);
-                }
-                if (const JsonValue* sz = nro->find("size"); sz && sz->isNumber() && sz->isUint) {
-                    out.latestNroSize = sz->uintVal;
-                }
-            }
-        }
-        if (const JsonValue* ui = b.find("updates_installations"); ui && ui->isArray()) {
-            for (const auto& h : ui->arrVal) {
-                if (h.isString() && isValidSha256Hex(h.strVal)) {
-                    out.knownOlderHashes.push_back(toLowerHex(h.strVal));
+                    latestNroSha256 = toLowerHex(sha->strVal);
                 }
             }
         }
@@ -389,8 +380,7 @@ bool UpdateManager::parseGh3Manifest(std::string_view jsonText, Gh3ManifestInfo&
         for (const auto& kv : ki->objVal) {
             if (isValidSha256Hex(kv.first) && kv.second.isString()) {
                 std::string low = toLowerHex(kv.first);
-                out.knownInstallations.emplace_back(low, kv.second.strVal);
-                if (low == out.latestNroSha256 && out.releaseNotes.empty()) {
+                if (low == latestNroSha256 && out.releaseNotes.empty()) {
                     out.releaseNotes = kv.second.strVal;
                 }
             }
@@ -493,30 +483,12 @@ CheckReport UpdateManager::checkForUpdates(const install::InstallationReport* in
     gh3.requiresInstaller = true;
 
     bool gh3Exists = installReport && installReport->nroExists && !installReport->executablePath.empty();
-    if (!gh3Exists) {
-        gh3.installedVersion = "Not found";
-    } else if (installReport->nroHashed && !installReport->nroSha256.empty()) {
-        gh3.installedSha256 = toLowerHex(installReport->nroSha256);
-        gh3.installedVersion = installReport->verifiedBuildId.empty()
-                                   ? "Unknown build"
-                                   : installReport->verifiedBuildId;
-    } else {
-        // Compute exact SHA-256 incrementally in this background check so version detection
-        // is cryptographically grounded even before visiting Installation Status.
-        std::string sha;
-        uint64_t hashedBytes = 0;
-        if (fs_.hashFileSha256(installReport->executablePath, sha, hashedBytes, cancel) ==
-            install::FsError::Ok) {
-            gh3.installedSha256 = toLowerHex(sha);
-            if (const auto* b = install::findBuildBySha256(install::kDefaultManifest, gh3.installedSha256)) {
-                gh3.installedVersion = b->id;
-            } else {
-                gh3.installedVersion = "Unknown build";
-            }
-        } else {
-            gh3.installedVersion = "Unknown build";
-        }
-    }
+    const auto installedRelease = gh3Exists && installReport->nroStructValid
+                                      ? gh3ReleaseVersion(installReport->nroNacpVersion)
+                                      : std::string_view{};
+    gh3.installedVersion = gh3Exists
+                               ? (installedRelease.empty() ? "Version unavailable" : std::string(installedRelease))
+                               : "Not found";
 
     if (cancel && cancel->load()) {
         gh3.status = UpdateStatus::UnableToCheck;
@@ -549,27 +521,20 @@ CheckReport UpdateManager::checkForUpdates(const install::InstallationReport* in
             gh3.directInstallSupported = false;
             gh3.requiresInstaller = true;
 
+            SemVer installed, latest;
             if (!gh3Exists) {
                 gh3.status = UpdateStatus::UpdateUnavailable;
                 gh3.statusDetail = "Requires GH3-NS Installer";
-            } else if (!gh3.installedSha256.empty() && gh3.installedSha256 == gm.latestNroSha256) {
-                gh3.status = UpdateStatus::UpToDate;
-                gh3.statusDetail = "Installed build matches latest manifest";
+            } else if (!parseSemVer(installedRelease, installed) ||
+                       !parseSemVer(gh3ReleaseVersion(gm.latestBuildId), latest)) {
+                gh3.status = UpdateStatus::UnknownInstalledVersion;
+                gh3.statusDetail = "Game version could not be compared";
+            } else if (compareSemVer(installed, latest) < 0) {
+                gh3.status = UpdateStatus::UpdateAvailable;
+                gh3.statusDetail = "Available through the GH3-NS Installer";
             } else {
-                bool isKnownOlder = false;
-                for (const auto& h : gm.knownOlderHashes) {
-                    if (h == gh3.installedSha256 && h != gm.latestNroSha256) {
-                        isKnownOlder = true;
-                        break;
-                    }
-                }
-                if (isKnownOlder) {
-                    gh3.status = UpdateStatus::UpdateAvailable;
-                    gh3.statusDetail = "Auto-update blocked (use GH3-NS Installer)";
-                } else {
-                    gh3.status = UpdateStatus::UnknownInstalledVersion;
-                    gh3.statusDetail = "Unlisted or custom GH3-NS build";
-                }
+                gh3.status = UpdateStatus::UpToDate;
+                gh3.statusDetail = "Installed version is up to date";
             }
         }
     }

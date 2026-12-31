@@ -45,6 +45,7 @@ enum class SettingsError {
     NoValidBackup,
     CorruptedBackup,
     AmbiguousRecovery,
+    ProtectedSetting,
 };
 
 struct ControlSettings {
@@ -135,8 +136,8 @@ public:
     // backup, write journal, stage & sync temp, replace safely, verify SHA-256, rollback on fault.
     ApplyOutcome apply(const ControlSettings& desired, const std::string& expectedBaselineSha256) const;
 
-    // Restore exact previous configuration from the verified backup without deleting it.
-    ApplyOutcome restorePrevious() const;
+    // Restore the verified backup exactly. Optionally protect the configured language.
+    ApplyOutcome restorePrevious(bool preserveLanguage = false) const;
 
     // Check whether a valid, SHA-256-verified backup currently exists.
     bool hasVerifiedBackup(std::string& outSha256) const;

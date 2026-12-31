@@ -96,10 +96,11 @@ int main() {
     n.step({}, 875);
     n.step(back, 880);
 
-    // Phase 8.2: Settings screen navigation (rows 0..6, toggle/step, actions Apply/ResetSens/Discard/Restore/Back)
+    // Settings navigation with verified sensitivity support.
     n.step({}, 885);
     n.selected = 2;
     check(n.step(a, 890) == Intent::openSettings && n.detail && n.settingsRow == 0);
+    n.setSettingsSensitivity(true);
     n.step({}, 895);
     check(n.step(a, 900) == Intent::settingsToggle);
     n.step({}, 905);
@@ -109,7 +110,7 @@ int main() {
     n.step({}, 918);
     Input downOnly;
     downOnly.down = true;
-    for (int r = 1; r <= 6; ++r) {
+    for (int r = ui::whammyRow; r <= ui::settingsActionsRow; ++r) {
         n.step(downOnly, 920 + r * 10);
         check(n.settingsRow == r);
         n.step({}, 925 + r * 10);
@@ -135,6 +136,37 @@ int main() {
     check(n.settingsAction == 4);
     n.step({}, 1035);
     check(n.step(a, 1040) == Intent::none && !n.detail);
+
+    {
+        ui::Navigation settingsNav;
+        settingsNav.step({}, 0);
+        settingsNav.selected = 2;
+        check(settingsNav.step(a, 10) == Intent::openSettings);
+        settingsNav.settingsChecking = true;
+        settingsNav.step({}, 20);
+        check(settingsNav.step(right, 30) == Intent::none &&
+              settingsNav.settingsRow == ui::controlModeRow);
+        settingsNav.step({}, 40);
+        settingsNav.settingsChecking = false;
+        settingsNav.step(downOnly, 50);
+        check(settingsNav.settingsRow == ui::whammyRow);
+        settingsNav.step({}, 60);
+        settingsNav.step(downOnly, 70);
+        check(settingsNav.settingsRow == ui::starPowerRow);
+        settingsNav.step({}, 80);
+        settingsNav.step(downOnly, 90);
+        check(settingsNav.settingsRow == ui::settingsActionsRow);
+        settingsNav.step({}, 100);
+        settingsNav.step(right, 110);
+        check(settingsNav.settingsAction == 2);
+        settingsNav.step({}, 120);
+        check(settingsNav.step(a, 130) == Intent::settingsDiscard);
+        settingsNav.step({}, 140);
+        settingsNav.step(left, 150);
+        check(settingsNav.settingsAction == 0);
+        settingsNav.step({}, 160);
+        check(settingsNav.step(a, 170) == Intent::settingsApply);
+    }
 
     // Phase 5: Custom Songs library, delete confirm (default Cancel + Confirm), and Transfer server
     n.step({}, 1045);

@@ -7,32 +7,33 @@ SPRITE_KEYS = """title start mode next target yes no ready missing invalid data 
 failed queued controls checking exit trace events brand subtitle version launch
 status settings songs updates awards backup about openGame verify tune manage release
 progress protect credits pending prototype unchanged select back quit move refresh
-confirm confirmTitle confirmHint reconnect verified checkFailed detected supported
-directory hash launcher creator original gameCredit libraries fonts project noNext
+confirm confirmTitle confirmHint reconnect verified checkFailed detected
+launcher creator original gameCredit libraries fonts project noNext
 notApp missingFile badNro badData noLaunch waiting noDevice details metrics ok system
 frames times startup memory response cpu clocks cleanup videoError finish statsTitle""".split()
 
 EXTRA_KEYS = """stateReady stateNotFound stateIncomplete stateCorrupted stateUnsupported
-stateUnknownBuild stateVerifyError stateUnverified fieldStatus fieldVersion fieldPath
+stateVerifyError fieldStatus fieldVersion fieldPath
 fieldExec fieldData fieldSongs fieldSaves fieldAwards fieldSpace fieldVerify actVerify
 actCancel actRefresh valNotFound valFound valUnavailable valUnknown valUnverified
-valCancelled valVerifying valHashNro valHashXex valCheckData valDiscovering
-valCorePartial valStructOk valNroVerified valNroUnknown valNroCorrupt valMissingNro
-valReadError valPathError valMulti5Ok valMulti5Unver valXexUnsup valXexCorrupt
+valCancelled valVerifying valHashXex valDiscovering
+valCorePartial valStructOk valWrongNro valNroCorrupt valMissingNro
+valReadError valPathError valMulti5Ok valXexUnsup valXexCorrupt
 valDataIncomp valDataCorrupt valMissingCfg valMerged valPackages valPackage valFiles
-valFile valProfiles valProfile valAlt valNacpHint valManifestOk valFastCheck
-valVerifyFirst valPreLaunch valCancelHint valFree valDirs valCore
+valFile valProfiles valProfile valAlt
+valPreLaunch valCancelHint valFree valDirs valCore
 statDiscovery statVerifyFps
 setControlMode setModeController setModeGuitar setModeTap
 setModeDescController setModeDescGuitar setModeDescTap setMotionWhammy setWhammySens
-setMotionStar setStarPowerSens setStrumMode setLanguage setEnabled setDisabled
-setOffGuitarOnly setController setStrumBlocked setLangLocked setApply setApplyShort
+setMotionStar setStarPowerSens setCheckingBuild setEnabled setDisabled
+setOffGuitarOnly setApply setApplyShort
 setResetSens setResetSensShort setDiscard setDiscardShort setRestore
 setRestoreShort setSavedBadge setUnsavedBadge setErrorBadge setPendingNote
-setCoupledNote setMotionNeedsGuitar setTapLockedNotice setSensLocked setSensLockedNotice
+setCoupledNote setMotionNeedsGuitar
 setSensResetOk setSensClampedNote setSavedOk setDiscardedOk setRestoredOk
-setStrumNotice setLangNotice setBackupReady setBackupAuto setNoChanges
+setBackupReady setBackupAuto setNoChanges
 setErrNotFound setErrInvalidToml setErrExternal setErrSpace setErrBackup
+setErrCombination setErrUnsupported setErrProtectedSetting
 setErrWrite setErrRollback setErrNoBackup setErrConflict setErrRecovery
 setRecoveredOk statSettingsIo
 songEmpty songCount songDetails songTransfer songDelete songCancel songConfirmDel

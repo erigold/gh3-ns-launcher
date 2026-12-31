@@ -1,5 +1,6 @@
 #include "install/manager.hpp"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -134,6 +135,8 @@ bool Manager::validateNroHeader(const ReadOnlyFs& fs,
     report.nroChecked = true;
     report.nroSize = fileSize;
     report.nroStructValid = false;
+    report.nroNacpName.clear();
+    report.nroNacpVersion.clear();
     report.nroError = NroError::None;
     if (fileSize < 128u) {
         report.nroError = NroError::TooSmall;
@@ -191,6 +194,8 @@ bool Manager::validateNroHeader(const ReadOnlyFs& fs,
         report.nroError = NroError::BadSegments;
         return false;
     }
+    report.nroReadOnlyOffset = readLe32(hdr + 40);
+    report.nroReadOnlySize = readLe32(hdr + 44);
 
     uint64_t tailSize = fileSize - uint64_t(nroSize);
     if (tailSize > 0u) {
@@ -258,6 +263,51 @@ bool Manager::validateNroHeader(const ReadOnlyFs& fs,
 
     report.nroStructValid = true;
     return true;
+}
+
+void Manager::inspectControlSettings(InstallationReport& report) const {
+    using namespace std::string_view_literals;
+    enum Marker {
+        Renderer, LegacyGuitar, PhysicalMotion, ControlMode, GuitarTap, Whammy, StarPower,
+        WhammySensitivity, StarPowerSensitivity, Count
+    };
+    // Match complete runtime option names in the read-only segment.
+    constexpr std::array<std::string_view, Count> markers = {
+        "\0gh3_renderer\0"sv, "\0input_guitar_alt\0"sv, "\0input_guitar_motion_physical\0"sv,
+        "\0input_control_mode\0"sv, "\0guitar_tap\0"sv,
+        "\0input_guitar_motion_physical_whammy\0"sv, "\0input_guitar_motion_physical_star_power\0"sv,
+        "\0input_guitar_motion_whammy_sensitivity\0"sv, "\0input_guitar_motion_star_power_sensitivity\0"sv,
+    };
+    if (report.nroNacpName == "GH3-NS Launcher") return;
+    std::unique_ptr<ReadHandle> handle;
+    if (fs_.openRead(report.executablePath, handle) != FsError::Ok || !handle ||
+        handle->seek(report.nroReadOnlyOffset) != FsError::Ok) return;
+
+    constexpr size_t chunkSize = 128u * 1024u;
+    constexpr size_t overlap = 64u;
+    std::vector<uint8_t> bytes(chunkSize + overlap);
+    std::array<bool, Count> found{};
+    size_t carry = 1; // Also allow a string at the start of the segment.
+    size_t remaining = report.nroReadOnlySize;
+    while (remaining > 0 && !std::all_of(found.begin(), found.end(), [](bool value) { return value; })) {
+        const size_t wanted = std::min(remaining, chunkSize);
+        size_t read = 0;
+        if (readExact(*handle, bytes.data() + carry, wanted, read) != FsError::Ok || read != wanted)
+            return;
+        const std::string_view chunk(reinterpret_cast<const char*>(bytes.data()), carry + read);
+        for (size_t i = 0; i < markers.size(); ++i) {
+            if (!found[i]) found[i] = chunk.find(markers[i]) != std::string_view::npos;
+        }
+        remaining -= read;
+        carry = std::min(overlap, chunk.size());
+        std::memmove(bytes.data(), chunk.data() + chunk.size() - carry, carry);
+    }
+    report.supportsControlSettings = found[Renderer] && found[LegacyGuitar] && found[PhysicalMotion];
+    if (!report.supportsControlSettings) return;
+    auto& caps = report.controlCapabilities;
+    caps.independentMotion = found[Whammy] && found[StarPower];
+    caps.motionSensitivity = found[WhammySensitivity] && found[StarPowerSensitivity];
+    caps.guitarTap = found[ControlMode] && found[GuitarTap];
 }
 
 bool Manager::validateXexHeader(const ReadOnlyFs& fs,
@@ -508,6 +558,28 @@ void Manager::inspectDataDirs(InstallationReport& report) const {
             return;
         }
     }
+    for (size_t i = 0; i < manifest_.coreDataFileCount; ++i) {
+        const auto& entry = manifest_.coreDataFiles[i];
+        std::string path;
+        if (!joinUnderRoot(report.dataDirPath, entry.relPath, path)) {
+            report.hadPathError = true;
+            return;
+        }
+        ++report.dataCoreFilesChecked;
+        const auto st = fs_.stat(path);
+        if (st.error == FsError::NotFound) {
+            ++report.dataCoreFilesMissing;
+        } else if (st.error != FsError::Ok) {
+            report.hadIoError = true;
+            report.lastFsError = st.error;
+            report.errorDetail = "Read error inspecting DATA file";
+            return;
+        } else if (!st.isFile || st.size != entry.expectedSize) {
+            ++report.dataCoreFilesSizeMismatch;
+        } else {
+            ++report.dataCoreFilesMatched;
+        }
+    }
 }
 
 std::vector<CandidateInstall> Manager::discoverAlternatives(const DiscoveryConfig& config) const {
@@ -549,7 +621,7 @@ std::vector<CandidateInstall> Manager::discoverAlternatives(const DiscoveryConfi
     return out;
 }
 
-InstallState Manager::classify(const InstallationReport& r, const Manifest& manifest) {
+InstallState Manager::classify(const InstallationReport& r) {
     if (r.hadPathError || r.pathEscapeDetected || r.hadIoError) {
         return InstallState::VerificationError;
     }
@@ -561,6 +633,9 @@ InstallState Manager::classify(const InstallationReport& r, const Manifest& mani
     }
     if (!r.nroStructValid || !r.xexStructValid) {
         return InstallState::Corrupted;
+    }
+    if (r.nroNacpName == "GH3-NS Launcher") {
+        return InstallState::Unsupported;
     }
     if (r.xexKnownUnsupported || (r.xexTitleId != 0x415607F7u)) {
         return InstallState::Unsupported;
@@ -577,24 +652,10 @@ InstallState Manager::classify(const InstallationReport& r, const Manifest& mani
     if (r.dataCoreFilesSizeMismatch > 0) {
         return InstallState::Corrupted;
     }
-    if (r.verificationScope == VerificationScope::None || r.wasCancelled) {
-        return InstallState::Unverified;
-    }
-    if (!r.nroHashed || !r.xexHashed) {
-        return InstallState::VerificationError;
-    }
-    if (!r.xexHashMatchesSupported) {
+    if (r.xexHashed && !r.xexHashMatchesSupported) {
         return InstallState::Corrupted;
     }
-    if (r.nroHashKnown) {
-        const KnownBuild* b = findBuildBySha256(manifest, r.nroSha256);
-        if (b && b->hasExactSize && r.nroSize != b->expectedSize) {
-            return InstallState::Corrupted;
-        }
-        return InstallState::Ready;
-    }
-    // Structurally valid NRO whose SHA-256 is not in the manifest: NEVER corrupted or unsupported.
-    return InstallState::UnknownBuild;
+    return InstallState::Ready;
 }
 
 InstallationReport Manager::discover(const DiscoveryConfig& config) const {
@@ -661,7 +722,7 @@ InstallationReport Manager::discover(const DiscoveryConfig& config) const {
         r.configSize = cfgSt.size;
         inspectConfigOverrides(r.rootPath, r);
         if (r.hadPathError || r.hadIoError) {
-            r.state = classify(r, manifest_);
+            r.state = classify(r);
             return r;
         }
     } else if (cfgSt.error != FsError::NotFound) {
@@ -685,9 +746,7 @@ InstallationReport Manager::discover(const DiscoveryConfig& config) const {
         r.nroExists = true;
         r.nroSize = nroSt.size;
         validateNroHeader(fs_, r.executablePath, nroSt.size, r);
-        if (r.nroStructValid && !r.nroNacpVersion.empty()) {
-            r.versionSource = VersionSource::NacpHintOnly;
-        }
+        if (r.nroStructValid && config.inspectControls) inspectControlSettings(r);
     } else if (nroSt.error != FsError::NotFound) {
         r.hadIoError = true;
         r.lastFsError = nroSt.error;
@@ -772,7 +831,7 @@ InstallationReport Manager::discover(const DiscoveryConfig& config) const {
     inspectSavesAndAchievements(r);
     inspectCustomSongs(r);
 
-    r.state = classify(r, manifest_);
+    r.state = classify(r);
     return r;
 }
 
@@ -794,8 +853,6 @@ VerificationProgress VerificationJob::progress() const {
     p.phase = phase_;
     p.bytesDone = bytesDone_;
     p.bytesTotal = bytesTotal_;
-    p.filesChecked = static_cast<unsigned>(dataFileIndex_);
-    p.filesTotal = static_cast<unsigned>(manager_.manifest().coreDataFileCount);
     p.cancelled = (phase_ == VerificationPhase::Cancelled) ||
                   cancelRequested_.load(std::memory_order_relaxed);
     return p;
@@ -805,40 +862,19 @@ void VerificationJob::closeHandle() {
     handle_.reset();
 }
 
-bool VerificationJob::finishFileHash(bool isNro) {
+void VerificationJob::finishFileHash() {
     closeHandle();
-    if (currentFileBytes_ != currentFileExpected_) {
+    if (bytesDone_ != bytesTotal_) {
         report_.hadIoError = true;
-        report_.errorDetail = isNro ? "Short read while hashing gh3-nx.nro"
-                                    : "Short read while hashing default.xex";
-        phase_ = VerificationPhase::Completed;
-        report_.state = Manager::classify(report_, manager_.manifest());
-        return false;
+        report_.errorDetail = "Short read while hashing default.xex";
+        return;
     }
-    std::string hex = Sha256::toHex(sha_.finish());
-    if (isNro) {
-        report_.nroHashed = true;
-        report_.nroSha256 = hex;
-        if (const KnownBuild* b = findBuildBySha256(manager_.manifest(), hex)) {
-            report_.nroHashKnown = true;
-            report_.verifiedBuildId = b->id;
-            report_.versionSource = VersionSource::ManifestSha256;
-            report_.nroSizeMatchesManifest = !b->hasExactSize || report_.nroSize == b->expectedSize;
-        }
-    } else {
-        report_.xexHashed = true;
-        report_.xexSha256 = hex;
-        if (const KnownXexRevision* rev = findRevisionBySha256(manager_.manifest(), hex)) {
-            if (rev->supported &&
-                (rev->expectedSize == 0u || report_.xexSize == rev->expectedSize)) {
-                report_.xexHashMatchesSupported = true;
-                report_.xexSupported = true;
-                report_.xexRevisionId = rev->id;
-                report_.xexRevisionLabel = rev->label;
-            }
-        }
-    }
-    return true;
+    report_.xexHashed = true;
+    report_.xexSha256 = Sha256::toHex(sha_.finish());
+    const auto* revision = findRevisionBySha256(manager_.manifest(), report_.xexSha256);
+    report_.xexHashMatchesSupported =
+        revision && revision->supported &&
+        (revision->expectedSize == 0u || report_.xexSize == revision->expectedSize);
 }
 
 bool VerificationJob::step(size_t chunkBytes) {
@@ -846,136 +882,49 @@ bool VerificationJob::step(size_t chunkBytes) {
     if (cancelRequested_.load(std::memory_order_relaxed)) {
         closeHandle();
         report_.wasCancelled = true;
-        report_.verificationScope = VerificationScope::None;
-        report_.state = Manager::classify(report_, manager_.manifest());
         phase_ = VerificationPhase::Cancelled;
         return false;
     }
 
-    if (chunkBytes < 4096u) chunkBytes = 4096u;
-    if (buffer_.size() < chunkBytes) buffer_.resize(chunkBytes);
-
     if (phase_ == VerificationPhase::Discovering) {
         report_ = manager_.discover(config_);
-        if (report_.state != InstallState::Unverified) {
-            // Already missing, incomplete, structurally corrupted, unsupported or errored.
+        if (report_.state != InstallState::Ready) {
             phase_ = VerificationPhase::Completed;
             return false;
         }
-        bytesTotal_ = report_.nroSize + report_.xexSize;
-        bytesDone_ = 0;
-
-        FsError err = manager_.fs().openRead(report_.executablePath, handle_);
+        const auto err = manager_.fs().openRead(report_.xexPath, handle_);
         if (err != FsError::Ok || !handle_) {
             report_.hadIoError = true;
             report_.lastFsError = err;
-            report_.errorDetail = "Unable to open gh3-nx.nro for hashing";
-            report_.state = Manager::classify(report_, manager_.manifest());
+            report_.errorDetail = "Unable to open default.xex for hashing";
+            report_.state = Manager::classify(report_);
             phase_ = VerificationPhase::Completed;
             return false;
         }
-        sha_.reset();
-        currentFileBytes_ = 0;
-        currentFileExpected_ = report_.nroSize;
-        phase_ = VerificationPhase::HashingNro;
+        bytesTotal_ = report_.xexSize;
+        phase_ = VerificationPhase::HashingXex;
         return true;
     }
 
-    if (phase_ == VerificationPhase::HashingNro || phase_ == VerificationPhase::HashingXex) {
-        const bool isNro = (phase_ == VerificationPhase::HashingNro);
-        size_t got = 0;
-        FsError err = handle_->read(buffer_.data(), chunkBytes, got);
-        if (err != FsError::Ok) {
-            closeHandle();
-            report_.hadIoError = true;
-            report_.lastFsError = err;
-            report_.errorDetail =
-                isNro ? "Read error while hashing gh3-nx.nro"
-                      : "Read error while hashing default.xex";
-            report_.state = Manager::classify(report_, manager_.manifest());
-            phase_ = VerificationPhase::Completed;
-            return false;
-        }
-        if (got > 0) {
-            if (got > currentFileExpected_ - currentFileBytes_) {
-                closeHandle();
-                report_.hadIoError = true;
-                report_.errorDetail = "File grew during verification";
-                report_.state = Manager::classify(report_, manager_.manifest());
-                phase_ = VerificationPhase::Completed;
-                return false;
-            }
-            sha_.update(buffer_.data(), got);
-            currentFileBytes_ += got;
-            bytesDone_ += got;
-            return true;
-        }
-        // EOF reached
-        if (!finishFileHash(isNro)) return false;
-
-        if (isNro) {
-            FsError xerr = manager_.fs().openRead(report_.xexPath, handle_);
-            if (xerr != FsError::Ok || !handle_) {
-                report_.hadIoError = true;
-                report_.lastFsError = xerr;
-                report_.errorDetail = "Unable to open default.xex for hashing";
-                report_.state = Manager::classify(report_, manager_.manifest());
-                phase_ = VerificationPhase::Completed;
-                return false;
-            }
-            sha_.reset();
-            currentFileBytes_ = 0;
-            currentFileExpected_ = report_.xexSize;
-            phase_ = VerificationPhase::HashingXex;
-            return true;
-        }
-
-        // Move to core manifest DATA file size checks
-        dataFileIndex_ = 0;
-        report_.dataCoreFilesChecked = 0;
-        report_.dataCoreFilesMatched = 0;
-        report_.dataCoreFilesMissing = 0;
-        report_.dataCoreFilesSizeMismatch = 0;
-        phase_ = VerificationPhase::CheckingData;
+    chunkBytes = std::max(chunkBytes, size_t{4096});
+    if (buffer_.size() < chunkBytes) buffer_.resize(chunkBytes);
+    size_t got = 0;
+    const auto err = handle_->read(buffer_.data(), chunkBytes, got);
+    if (err == FsError::Ok && got > 0 && got <= bytesTotal_ - bytesDone_) {
+        sha_.update(buffer_.data(), got);
+        bytesDone_ += got;
         return true;
     }
-
-    if (phase_ == VerificationPhase::CheckingData) {
-        const auto& m = manager_.manifest();
-        if (dataFileIndex_ < m.coreDataFileCount) {
-            const auto& entry = m.coreDataFiles[dataFileIndex_++];
-            std::string fullPath;
-            if (!joinUnderRoot(report_.dataDirPath, entry.relPath, fullPath)) {
-                report_.hadPathError = true;
-                report_.errorDetail = "Invalid manifest path";
-                report_.state = Manager::classify(report_, manager_.manifest());
-                phase_ = VerificationPhase::Completed;
-                return false;
-            }
-            ++report_.dataCoreFilesChecked;
-            auto st = manager_.fs().stat(fullPath);
-            if (st.error == FsError::NotFound) {
-                ++report_.dataCoreFilesMissing;
-            } else if (st.error != FsError::Ok) {
-                report_.hadIoError = true;
-                report_.lastFsError = st.error;
-                report_.errorDetail = "Read error inspecting DATA file";
-                report_.state = Manager::classify(report_, manager_.manifest());
-                phase_ = VerificationPhase::Completed;
-                return false;
-            } else if (!st.isFile || st.size != entry.expectedSize) {
-                ++report_.dataCoreFilesSizeMismatch;
-            } else {
-                ++report_.dataCoreFilesMatched;
-            }
-            return true;
-        }
-        report_.verificationScope = VerificationScope::CorePartial;
-        report_.state = Manager::classify(report_, manager_.manifest());
-        phase_ = VerificationPhase::Completed;
-        return false;
+    if (err == FsError::Ok && got == 0) {
+        finishFileHash();
+    } else {
+        closeHandle();
+        report_.hadIoError = true;
+        report_.lastFsError = err;
+        report_.errorDetail = err == FsError::Ok ? "default.xex grew during verification"
+                                                 : "Read error while hashing default.xex";
     }
-
+    report_.state = Manager::classify(report_);
     phase_ = VerificationPhase::Completed;
     return false;
 }

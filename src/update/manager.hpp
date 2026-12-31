@@ -73,11 +73,7 @@ struct Gh3ManifestInfo {
     bool publicBinariesAuthorized = false;
     std::string distributionNote;
     std::string latestBuildId;
-    std::string latestNroSha256;
-    uint64_t latestNroSize = 0;
     std::string releaseNotes;
-    std::vector<std::string> knownOlderHashes;
-    std::vector<std::pair<std::string, std::string>> knownInstallations;
 };
 
 struct ComponentUpdateInfo {

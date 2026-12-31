@@ -2,7 +2,7 @@ ifndef DEVKITPRO
 $(error Set DEVKITPRO to the devkitPro installation)
 endif
 OUT ?= build/switch
-VER ?= 1.0.1
+VER ?= 1.0.2
 PORT ?= $(if $(wildcard $(DEVKITPRO)/portlibs/switch/lib/libSDL2.a),$(DEVKITPRO)/portlibs/switch,build/deps/opt/devkitpro/portlibs/switch)
 PYTHON ?= $(if $(wildcard build/env/bin/python),build/env/bin/python,python3)
 ASSETS ?= $(HOME)/Downloads/gh3_ns_launcher_assets
@@ -47,6 +47,6 @@ $(OUT)/inventory.nro: tests/switch/inventory.cpp Makefile | $(OUT)
 
 .PHONY: backup-audit
 backup-audit: $(OUT)/backup-audit.nro
-$(OUT)/backup-audit.nro: tests/switch/backup.cpp src/backup/manager.cpp src/backup/manager.hpp $(INSTALL_HDRS) $(SETTINGS_HDRS) | $(OUT)
+$(OUT)/backup-audit.nro: tests/switch/backup.cpp src/backup/manager.cpp src/install/manager.cpp src/backup/manager.hpp $(INSTALL_HDRS) $(SETTINGS_HDRS) | $(OUT)
 	$(CXX) $(FLAGS) $(filter %.cpp,$^) $(LIBS) -o $(OUT)/backup-audit.elf
 	$(TOOLS)/elf2nro $(OUT)/backup-audit.elf $@

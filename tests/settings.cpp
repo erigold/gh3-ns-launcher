@@ -385,36 +385,9 @@ int main() {
         check(mgr.load().error == SettingsError::InvalidToml, "wrong type rejected on load");
     }
 
-    // 12. Phase 4.1 capability detection: 0.5.0-69d4437 vs independent-motion build vs unknown
+    // 12. Independent motion with older config defaults.
     {
-        auto stableCaps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7");
-        check(!stableCaps.independentMotion && !stableCaps.motionStrumming &&
-                  !stableCaps.crossLanguageSaves,
-              "0.5.0-69d4437 reports conservative coupled capabilities");
-
-        auto indepCaps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "52f419aac46810df64950f66952ffee953f11e7b594bc6244684b753d3a177ed");
-        check(indepCaps.independentMotion && !indepCaps.motionStrumming &&
-                  !indepCaps.crossLanguageSaves,
-              "p41-indep-motion reports independentMotion=true only");
-
-        auto saveCaps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "82dd79d9a5acacbbda58b0eb4f51739082bab6303eb37d45ec267836979754f1");
-        check(!saveCaps.independentMotion && !saveCaps.motionStrumming &&
-                  saveCaps.crossLanguageSaves,
-              "p41-save-compat reports crossLanguageSaves=true only");
-
-        auto unknownCaps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "0000000000000000000000000000000000000000000000000000000000000000");
-        check(!unknownCaps.independentMotion && !unknownCaps.motionStrumming &&
-                  !unknownCaps.crossLanguageSaves,
-              "unknown SHA-256 falls back to conservative capabilities");
-
+        const install::BuildCapabilities indepCaps{true, false, false, false, false};
         TempDir td;
         auto cfg = makeCfg(td.root);
         cfg.capabilities = indepCaps;
@@ -478,15 +451,9 @@ int main() {
               "motion strumming remains blocked until physical validation passes");
     }
 
-    // 13. Phase 4.2 Candidate A+B: editable 5-language selector gated strictly by verified SHA-256
+    // 13. Explicit language-edit capability for Settings Manager callers.
     {
-        auto candCaps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "dc79da7ac75c077b1660308942058119b90fc546ded86e10cd889f6832ac73fb");
-        check(candCaps.independentMotion && !candCaps.motionStrumming &&
-                  candCaps.crossLanguageSaves,
-              "0.5.0-p42-candidate reports independentMotion=true, motionStrumming=false, crossLanguageSaves=true");
-
+        const install::BuildCapabilities candCaps{true, false, true, false, false};
         // Language cycling covers all 5 Multi5 IDs cleanly in both directions.
         check(SettingsManager::nextLanguage(1, 1) == 3 && SettingsManager::nextLanguage(3, 1) == 4 &&
                   SettingsManager::nextLanguage(4, 1) == 5 &&
@@ -499,9 +466,6 @@ int main() {
         {
             TempDir td;
             auto cfg = makeCfg(td.root);
-            cfg.capabilities = install::capabilitiesForVerifiedSha256(
-                install::kDefaultManifest,
-                "cdc70107d79b70643365ddf0d8527a2b7cbca4c5e99371ada88fcbad76d976d7");
             PosixSettingsFs pfs;
             const std::string orig = "gh3_renderer = \"native\"\n";
             pfs.writeAllAndSync(cfg.configPath, orig);
@@ -575,21 +539,10 @@ int main() {
         }
     }
 
-    // 14. Phase 8.2: Control Mode (Controller default vs Guitar Strumming) + Motion Sensitivity
+    // 14. Motion sensitivity capabilities and legacy controls.
     {
-        auto p82Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "a30e6348bbef9644d0487fad23c78f3e7aa8973412759e718f66bff9e478c5f2");
-        check(p82Caps.independentMotion && !p82Caps.motionStrumming &&
-                  p82Caps.crossLanguageSaves && p82Caps.motionSensitivity,
-              "0.5.0-p82-controls reports motionSensitivity=true and motionStrumming=false");
-
-        auto p81Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "15fb8e5b5ee90c3eeeee78761e35dd0e0c6be616f25b7511730a0123eac1b22d");
-        check(p81Caps.independentMotion && !p81Caps.motionStrumming &&
-                  p81Caps.crossLanguageSaves && !p81Caps.motionSensitivity,
-              "0.5.0-p81-cache-prep keeps motionSensitivity=false");
+        const install::BuildCapabilities p82Caps{true, false, true, true, false};
+        const install::BuildCapabilities p81Caps{true, false, true, false, false};
 
         // Sensitivity helpers & clamping
         check(SettingsManager::stepSensitivity(100, 1) == 110 &&
@@ -734,36 +687,10 @@ int main() {
         }
     }
 
-    // 15. Phase 8.2.1, Phase 9 (0.6.0) & 0.7.0: Guitar Tap mode, 3-way selector, TOML precedence, capability gating
+    // 15. Guitar Tap mode, 3-way selector, TOML precedence and capability gating.
     {
-        auto v070Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "27975200e72f7b7598016e0472b4c96ebd21160b034dd1e2cf171ca9a6527358");
-        check(v070Caps.independentMotion && !v070Caps.motionStrumming &&
-                  v070Caps.crossLanguageSaves && v070Caps.motionSensitivity &&
-                  v070Caps.guitarTap,
-              "0.7.0 reports full capabilities with motionStrumming=false");
-
-        auto p9Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "234146193d5708a07f863a7abaa740578b7a5b598591b9dc0f7540b0fac53598");
-        check(p9Caps.independentMotion && !p9Caps.motionStrumming &&
-                  p9Caps.crossLanguageSaves && p9Caps.motionSensitivity &&
-                  p9Caps.guitarTap,
-              "0.6.0 reports full Phase 9 capabilities with motionStrumming=false");
-
-        auto p821Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "acfedc28a755876252c47a1e878d123225d88ed4f81171196abf512e93a810e4");
-        check(p821Caps.independentMotion && !p821Caps.motionStrumming &&
-                  p821Caps.crossLanguageSaves && p821Caps.motionSensitivity &&
-                  p821Caps.guitarTap,
-              "0.5.0-p821-guitar-tap reports guitarTap=true and motionStrumming=false");
-
-        auto p82Caps = install::capabilitiesForVerifiedSha256(
-            install::kDefaultManifest,
-            "a30e6348bbef9644d0487fad23c78f3e7aa8973412759e718f66bff9e478c5f2");
-        check(!p82Caps.guitarTap, "0.5.0-p82-controls keeps guitarTap=false");
+        const install::BuildCapabilities p821Caps{true, false, true, true, true};
+        const install::BuildCapabilities p82Caps{true, false, true, true, false};
 
         // 3-way mode cycling (when allowed) and 2-way cycling (when older build)
         check(SettingsManager::nextControlMode(ControlMode::Controller, 1, true) ==
@@ -853,6 +780,64 @@ int main() {
             check(mgr.load().error == SettingsError::InvalidToml,
                   "non-string input_control_mode rejected on load");
         }
+    }
+
+    {
+        TempDir td;
+        auto cfg = makeCfg(td.root);
+        cfg.capabilities = {true, false, false, true, true};
+        PosixSettingsFs pfs;
+        const std::string language = "user_language  = +5  # Keep language\n";
+        const std::string original = language + "custom_option = true\n";
+        pfs.writeAllAndSync(cfg.configPath, original);
+        SettingsManager mgr(pfs, cfg);
+        for (auto mode : {ControlMode::Controller, ControlMode::GuitarStrumming, ControlMode::GuitarTap}) {
+            for (unsigned motion = 0; motion < 4; ++motion) {
+                auto before = mgr.load();
+                auto desired = before.current;
+                desired.controlMode = mode;
+                desired.motionWhammy = (motion & 1u) != 0;
+                desired.motionStarPower = (motion & 2u) != 0;
+                desired.whammySensitivityPct = 50;
+                desired.starPowerSensitivityPct = 200;
+                const auto result = mgr.apply(desired, before.baselineSha256);
+                if (mode == ControlMode::Controller && motion != 0) {
+                    check(result.error == SettingsError::IncompatibleCombination &&
+                              mgr.load().baselineSha256 == before.baselineSha256,
+                          "Controller rejects motion without modifying the file");
+                    continue;
+                }
+                check(result.error == SettingsError::Ok, "supported 0.7.1 combination applies");
+                check(SettingsManager(pfs, cfg).load().current == desired,
+                      "mode, motion and sensitivity persist across reload");
+                std::string raw;
+                pfs.readAll(cfg.configPath, raw);
+                const auto doc = parseToml(raw);
+                check(raw.find(original) != std::string::npos &&
+                          doc.findRoot("input_guitar_alt")->value.boolVal ==
+                              (mode == ControlMode::GuitarStrumming) &&
+                          doc.findRoot("input_guitar_motion_physical")->value.boolVal == (motion != 0),
+                      "apply preserves language and unrelated settings and writes matching legacy flags");
+            }
+        }
+        auto beforeReset = mgr.load();
+        auto reset = beforeReset.current;
+        reset.whammySensitivityPct = kSensitivityDefaultPct;
+        reset.starPowerSensitivityPct = kSensitivityDefaultPct;
+        const auto applied = mgr.apply(reset, beforeReset.baselineSha256);
+        check(applied.error == SettingsError::Ok && mgr.load().current == reset,
+              "reset both multipliers and keep the mode and motion");
+        check(mgr.restorePrevious(true).error == SettingsError::Ok &&
+                  mgr.load().baselineSha256 == beforeReset.baselineSha256,
+              "restore exact previous TOML with the same language");
+
+        std::string changedLanguage;
+        pfs.readAll(cfg.configPath, changedLanguage);
+        changedLanguage.replace(changedLanguage.find("+5"), 2, "+6");
+        pfs.writeAllAndSync(cfg.configPath, changedLanguage);
+        check(mgr.restorePrevious(true).error == SettingsError::ProtectedSetting &&
+                  mgr.load().baselineSha256 == shaOf(changedLanguage),
+              "restoring a legacy backup cannot change the configured language");
     }
 
     std::puts("settings_tests: ALL PASS");
